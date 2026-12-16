@@ -38,7 +38,10 @@ export async function POST(request: Request) {
     })
     .select("id")
     .single();
-  if (projectError || !project) return jsonError(500, "db_error", "プロジェクトを作成できませんでした", projectError?.message);
+  if (projectError || !project) {
+    console.error("[POST /api/projects] projects insert failed", projectError);
+    return jsonError(500, "db_error", "プロジェクトを作成できませんでした", projectError?.message);
+  }
 
   const rows = input.files.map((f, position) => {
     const id = crypto.randomUUID();
@@ -56,7 +59,10 @@ export async function POST(request: Request) {
   });
 
   const { error: assetsError } = await supabase.from("assets").insert(rows);
-  if (assetsError) return jsonError(500, "db_error", "素材を登録できませんでした", assetsError.message);
+  if (assetsError) {
+    console.error("[POST /api/projects] assets insert failed", assetsError);
+    return jsonError(500, "db_error", "素材を登録できませんでした", assetsError.message);
+  }
 
   const body: CreateProjectOutput = {
     projectId: project.id,

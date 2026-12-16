@@ -109,7 +109,10 @@ export function UploadForm({ maxClipBytes }: { maxClipBytes: number }) {
       }),
     });
     const body = await res.json();
-    if (!res.ok) throw new Error(body?.error?.message ?? "プロジェクトを作成できませんでした");
+    if (!res.ok) {
+      const detail = typeof body?.error?.details === "string" ? `（詳細: ${body.error.details}）` : "";
+      throw new Error((body?.error?.message ?? "プロジェクトを作成できませんでした") + detail);
+    }
     localStorage.setItem(key, JSON.stringify(body));
     return body as CreateProjectOutput;
   }
