@@ -1,0 +1,132 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import {
+  ASSET_STATUS_LABEL,
+  PROJECT_STATUS_LABEL,
+  type AssetErrorCode,
+  type AssetStatus,
+  type ProjectStatus,
+} from "@/lib/schemas/status";
+import { createClient } from "@/lib/supabase/client";
+import { ASSET_ERROR_MESSAGE } from "@/lib/upload/messages";
+import { MAX_TOTAL_SECONDS } from "@/lib/upload/rules";
+
+type Project = {
+  id: string;
+  title: string;
+  platform: "short" | "long";
+  orientation: string;
+  memo: string | null;
+  status: ProjectStatus;
+};
+
+type Asset = {
+  id: string;
+  kind: "video" | "photo" | "audio";
+  position: number;
+  original_name: string;
+  status: AssetStatus;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  has_audio: boolean | null;
+  error_code: AssetErrorCode | null;
+  preview_path: string | null;
+};
+
+export function ProjectStatusView({ initialProject, initialAssets }: { initialProject: Project; initialAssets: Asset[] }) {
+  const [project, setProject] = useState(initialProject);
+  const [assets, setAssets] = useState(initialAssets);
+
+  // 状態の変化を Supabase Realtime で受け取る（ワーカーが検査を終えると自動で表示が変わる）
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`project-${project.id}`)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "projects", filter: `id=eq.${project.id}` }, (payload) =>
+        setProject((p) => ({ ...p, ...(payload.new as Partial<Project>) })),
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "assets", filter: `project_id=eq.${project.id}` }, (payload) => {
+        const row = payload.new as Asset;
+        if (!row?.id) return;
+        setAssets((list) => {
+          const others = list.filter((a) => a.id !== row.id);
+          return [...others, row].sort((a, b) => a.position - b.position);
+        });
+      })
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [project.id]);
+
+  const totalVideoSec = assets.filter((a) => a.kind === "video" && a.status === "ready").reduce((s, a) => s + Number(a.duration ?? 0), 0);
+  const limit = MAX_TOTAL_SECONDS[project.platform];
+  const allSettled = assets.every((a) => a.status === "ready" || a.status === "failed");
+  const readyCount = assets.filter((a) => a.status === "ready").length;
+  const noAudio = assets.some((a) => a.kind === "video" && a.status === "ready" && a.has_audio === false);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href="/projects" className="text-sm text-slate-500">
+          ← マイ動画
+        </Link>
+        <h1 className="mt-2 text-2xl font-bold">{project.title}</h1>
+        <p className="text-sm text-slate-500">
+          {project.platform === "short" ? "ショート" : "YouTube長尺"}・{project.orientation === "vertical" ? "縦型" : "横型"}
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <p className="text-sm text-slate-500">状態</p>
+        <p className="text-xl font-semibold">
+          {PROJECT_STATUS_LABEL[project.status] ?? project.status}
+          {!allSettled && <span className="ml-2 inline-block h-2 w-2 animate-pulse rounded-full bg-brand" />}
+        </p>
+        {allSettled && readyCount > 0 && (
+          <p className="mt-2 text-sm text-slate-600">
+            素材の取り込みが終わりました。下書きの自動作成は次のアップデートで使えるようになります。
+          </p>
+        )}
+        {totalVideoSec > limit && (
+          <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">
+            動画の合計が{Math.round(totalVideoSec)}秒あり、上限（{limit / 60}分）を超えています。使う範囲を切り出すか、長尺を選んでください。
+          </p>
+        )}
+        {noAudio && (
+          <p className="mt-2 rounded bg-sky-50 p-2 text-sm text-sky-900">音声が入っていない素材があります。テロップと音楽中心で作ります。</p>
+        )}
+      </div>
+
+      <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+        {assets.map((a, i) => (
+          <li key={a.id} className="px-4 py-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate">
+                <span className="mr-2 text-slate-400">{i + 1}</span>
+                {a.original_name}
+              </span>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
+                  a.status === "ready" ? "bg-teal-50 text-brand" : a.status === "failed" ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {ASSET_STATUS_LABEL[a.status]}
+              </span>
+            </div>
+            {a.status === "ready" && (
+              <p className="mt-1 text-xs text-slate-500">
+                {a.width}×{a.height}
+                {a.duration ? `・${Number(a.duration).toFixed(1)}秒` : ""}
+              </p>
+            )}
+            {a.status === "failed" && a.error_code && <p className="mt-1 text-xs text-red-700">{ASSET_ERROR_MESSAGE[a.error_code]}</p>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
