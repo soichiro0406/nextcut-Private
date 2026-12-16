@@ -32,8 +32,10 @@
 
 1. 左のメニューから **SQL Editor** を開く
 2. 「New query」を押す
-3. このリポジトリの `supabase/migrations/20261216000000_s0_s1_init.sql` の中身を全部コピーして貼り付ける
-4. 右下の **Run** を押す。「Success. No rows returned」と出れば完了
+3. このリポジトリの `supabase/migrations/` フォルダにある SQL ファイルを、**名前の古い順に1つずつ**、中身を全部コピーして貼り付ける
+   - `20261216000000_s0_s1_init.sql`（表の作成）
+   - `20261217000000_grant_data_api.sql`（アプリから表を使う権限）
+4. 1ファイルごとに右下の **Run** を押す。「Success. No rows returned」と出れば完了（次のファイルは枠の中を消してから貼る）
 5. 左メニューの **Table Editor** に `profiles` `projects` `assets` `jobs` が並んでいれば成功です
 
 ### ログインの戻り先を設定する
@@ -152,4 +154,5 @@ npm run worker
 | ログインのリンクを開くと「ログインできませんでした」 | Supabase の Redirect URLs に、今開いているURL（localhost か vercel.app）が入っているか |
 | 素材が「検査待ち」のまま | `npm run worker` が動いているか。ワーカーのターミナルにエラーが出ていないか |
 | ワーカーで `ffmpeg: not found` | ffmpeg が入っているか（`ffmpeg -version` で確認） |
+| 「プロジェクトを作成できませんでした（詳細: permission denied for table …）」 | `20261217000000_grant_data_api.sql` を SQL Editor で実行したか |
 | アップロードで「Payload too large」 | 無料プランの50MBを超えている。短い素材で試すか、Pro プランにする |

@@ -69,3 +69,4 @@ tests/                       vitest（ffmpeg があれば実ファイルで変�
 - キーをコード・コミット・チャットに書かない。`.env.example` に項目名だけ足し、`docs/SETUP.md` に取得手順を書く
 - 変更したら `npm run lint && npm run typecheck && npm test && npm run build` を通す
 - DB を変えるときは `supabase/migrations/` に日付付きの新しい SQL を足す（既存のファイルは書き換えない）
+- **新しい表には必ず GRANT を書く**。この Supabase プロジェクトは表が自動で Data API に公開されないため、`authenticated`（必要な操作だけ）と `service_role` に GRANT しないと、シークレットキーでも permission denied になる（例: `20261217000000_grant_data_api.sql`）
