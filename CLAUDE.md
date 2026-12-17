@@ -30,7 +30,7 @@ YouTube長尺＋縦型ショート（TikTok・YouTubeショート）の投稿者
 | --- | --- | --- |
 | F01 | オンボーディングとジャンル設定（7問、全部スキップ可。ジャンルは主1・サブ2） | MVP |
 | F02 | 素材アップロード（tus再開可能、ffprobe検査、720pプレビュー） | MVP ✅S1 |
-| F03 | 下書き自動編集（文字起こし→無音・フィラー検出→Gemini観察→Claudeが編集計画JSON→検証→Remotion描画） | MVP |
+| F03 | 下書き自動編集（文字起こし→無音・フィラー検出→Gemini観察→Claudeが編集計画JSON→検証→Remotion描画）。**複数素材（10本前後、最大60）を1本にまとめるのが基本**: 全素材を横断して良いテイクを選び、撮り直しの重複を除き、話の流れで並べ替える（アップロード時の並び順は初期値で、AIが変えてよい） | MVP |
 | F04 | 簡易エディタ（全操作を JSON Patch で保存、50手アンドゥ、版の復元） | MVP |
 | F05 | AI診断レポート（8項目0〜5点、ジャンル別の重み、提案3件、confidence<0.6は出さない） | MVP |
 | F06 | 反映ボタンとバージョン比較 | MVP |
@@ -75,7 +75,7 @@ tests/                       vitest（ffmpeg があれば実ファイルで変�
 - Storage は非公開バケット `assets`、パスは `{user_id}/{project_id}/{asset_id}/original.{ext}`。派生物は同じフォルダに `preview.mp4` `audio.m4a` `preview.jpg`
 - 元素材は30日、書き出しは7日で削除。ジョブは初回＋自動再試行2回。壊れた・非対応の素材は再試行せず、その素材だけ除外して続行
 - プロジェクトの状態: uploading → uploaded → transcribing → analyzing → planning → rendering → draft_ready → diagnosing → diagnosed → exporting → exported（failed）
-- 編集計画JSON: 時刻は秒・小数2桁、clips の並び＝再生順、テロップは1行16字・2行まで。AIは動画を直接いじらず JSON を書く。変更は JSON Patch（RFC 6902）で記録
+- 編集計画JSON: clips は素材をまたいで並べられる（各 clip が asset を指す）。時刻は秒・小数2桁、clips の並び＝再生順、テロップは1行16字・2行まで。AIは動画を直接いじらず JSON を書く。変更は JSON Patch（RFC 6902）で記録
 - 規制チェックは点数に混ぜず、別の警告として必ず表示。「法的助言ではない」と明示
 - AIへの禁止事項: 効果の断定（必ずバズる等）、外見への否定的な言及、薬機法に触れる言い回しの提案
 
