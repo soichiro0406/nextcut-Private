@@ -51,7 +51,7 @@ S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・�
 ## 技術構成
 - Next.js 16（App Router、`src/`）＋ Tailwind v4。**Next.js 16 は学習データと違う点がある**: `middleware` は `src/proxy.ts`、`params`/`searchParams` は Promise、型は `PageProps<"/path">` `RouteContext<"/path">`。迷ったら `node_modules/next/dist/docs/` を読む
 - Supabase（Postgres・Auth・Storage・Realtime）。キーは新形式（`sb_publishable_` / `sb_secret_`）
-- 処理ワーカー `worker/`（Node＋ffmpeg、`npm run worker`）。**本番は Railway で常時1台**（`railway.json` → `worker/Dockerfile`。計画書の Cloud Run から変更: 常時動かすワーカーは Railway の方が安く、画面操作だけで設定できるため）。jobs 表から `claim_next_job()` で1件ずつ取り出し、`worker/pipeline.ts` の `advancePipeline()` が状態を進めて次のジョブを登録する。大きな素材はメモリに載せず、ディスク経由で扱う（`worker/storage.ts`）
+- 処理ワーカー `worker/`（Node＋ffmpeg、`npm run worker`）。**本番は Railway で常時1台**。ただし開発中は本人のPCで `npm run worker`、Gemini も無料枠で動かす（お金をかけない方針。テスト版の前に有料枠と Railway へ切り替える）（`railway.json` → `worker/Dockerfile`。計画書の Cloud Run から変更: 常時動かすワーカーは Railway の方が安く、画面操作だけで設定できるため）。jobs 表から `claim_next_job()` で1件ずつ取り出し、`worker/pipeline.ts` の `advancePipeline()` が状態を進めて次のジョブを登録する。大きな素材はメモリに載せず、ディスク経由で扱う（`worker/storage.ts`）
 - スマホ: ネイティブアプリは作らず、PWA（ホーム画面に追加）で提供する。反応が良ければストア公開を検討し、課金は Web で行う（2026-12-18 本人決定）
 - AI: Gemini（文字起こしは gemini-3.5-flash-lite、映像の観察は gemini-3.8-flash。環境変数で切替。料金表は `worker/ai/pricing.ts`）、Claude Sonnet 5.5（編集計画・提案・パッチ）、Claude Haiku 5.5（キャプション・規制の一次判定）。呼び出しは1か所（AIゲートウェイ `worker/ai/gateway.ts`）にまとめ、出力は Zod で検証して合わなければ作り直させ、費用を jobs.tokens / cost_jpy に記録する。指示文は `worker/ai/prompts.ts`
 - 検証は Zod（`src/lib/schemas/`）。AIの出力もアプリの入力も同じ型で検証する
