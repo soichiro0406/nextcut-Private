@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import {
   ASSET_STATUS_LABEL,
   PROJECT_STATUS_LABEL,
@@ -36,9 +37,29 @@ type Asset = {
   preview_path: string | null;
 };
 
-export function ProjectStatusView({ initialProject, initialAssets }: { initialProject: Project; initialAssets: Asset[] }) {
+const ANALYSIS_STEPS: ProjectStatus[] = ["uploaded", "transcribing", "analyzing", "planning"];
+
+export function ProjectStatusView({
+  initialProject,
+  initialAssets,
+  children,
+}: {
+  initialProject: Project;
+  initialAssets: Asset[];
+  children?: React.ReactNode;
+}) {
+  const router = useRouter();
   const [project, setProject] = useState(initialProject);
   const [assets, setAssets] = useState(initialAssets);
+  const lastStatus = useRef(initialProject.status);
+
+  // 状態が変わったら、サーバーから分析結果を読み直す
+  useEffect(() => {
+    if (project.status !== lastStatus.current) {
+      lastStatus.current = project.status;
+      router.refresh();
+    }
+  }, [project.status, router]);
 
   // 状態の変化を Supabase Realtime で受け取る（ワーカーが検査を終えると自動で表示が変わる）
   useEffect(() => {
@@ -83,13 +104,31 @@ export function ProjectStatusView({ initialProject, initialAssets }: { initialPr
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <p className="text-sm text-slate-500">状態</p>
         <p className="text-xl font-semibold">
-          {PROJECT_STATUS_LABEL[project.status] ?? project.status}
+          {project.status === "planning" ? "分析完了" : (PROJECT_STATUS_LABEL[project.status] ?? project.status)}
           {!allSettled && <span className="ml-2 inline-block h-2 w-2 animate-pulse rounded-full bg-brand" />}
         </p>
-        {allSettled && readyCount > 0 && (
-          <p className="mt-2 text-sm text-slate-600">
-            素材の取り込みが終わりました。下書きの自動作成は次のアップデートで使えるようになります。
-          </p>
+        {ANALYSIS_STEPS.includes(project.status) && (
+          <ol className="mt-3 flex gap-2 text-xs">
+            {(["transcribing", "analyzing", "planning"] as const).map((s, i) => {
+              const idx = ANALYSIS_STEPS.indexOf(project.status);
+              const done = idx > i + 1 || project.status === "planning";
+              const now = idx === i + 1 && project.status !== "planning";
+              return (
+                <li
+                  key={s}
+                  className={`flex-1 rounded px-2 py-1 text-center ${done ? "bg-teal-50 text-brand" : now ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-400"}`}
+                >
+                  {["文字起こし", "映像の分析", "分析完了"][i]}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {project.status === "planning" && (
+          <p className="mt-2 text-sm text-slate-600">素材の分析が終わりました。下書きの自動作成は次のアップデートで使えるようになります。</p>
+        )}
+        {project.status === "uploaded" && allSettled && readyCount > 0 && (
+          <p className="mt-2 text-sm text-slate-600">素材の取り込みが終わりました。まもなく分析を始めます。</p>
         )}
         {totalVideoSec > limit && (
           <p className="mt-2 rounded bg-amber-50 p-2 text-sm text-amber-900">
@@ -100,6 +139,8 @@ export function ProjectStatusView({ initialProject, initialAssets }: { initialPr
           <p className="mt-2 rounded bg-sky-50 p-2 text-sm text-sky-900">音声が入っていない素材があります。テロップと音楽中心で作ります。</p>
         )}
       </div>
+
+      {children}
 
       <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
         {assets.map((a, i) => (

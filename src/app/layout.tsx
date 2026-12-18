@@ -1,17 +1,22 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { InstallHint } from "./install-hint";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "NextCut",
   description: "あなたの数字とトレンドから、次の1本を良くするAI編集アプリ",
   manifest: "/manifest.webmanifest",
+  // iPhone でホーム画面に追加したとき、アプリのように全画面で開く
+  appleWebApp: { capable: true, title: "NextCut", statusBarStyle: "default" },
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: "#0f766e",
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -30,7 +35,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             </nav>
           </div>
         </header>
-        <main className="mx-auto max-w-3xl px-4 py-6">{children}</main>
+        <main className="mx-auto max-w-3xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</main>
+        <InstallHint />
       </body>
     </html>
   );

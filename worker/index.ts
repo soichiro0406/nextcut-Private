@@ -7,7 +7,12 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { ASSET_BUCKET } from "../src/lib/upload/rules";
-import { finalizeProjectIfSettled, probeAsset } from "./jobs/probe-asset";
+import { createGemini, type GeminiLike } from "./ai/gateway";
+import { analyze } from "./jobs/analyze";
+import { analyzeProject } from "./jobs/analyze-project";
+import { probeAsset } from "./jobs/probe-asset";
+import { transcribe } from "./jobs/transcribe";
+import { advancePipeline } from "./pipeline";
 import { PermanentAssetError } from "./probe";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -21,13 +26,18 @@ if (!url || !key) {
 
 const admin: SupabaseClient = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const WORKER_ID = `${hostname()}-${process.pid}`;
-const JOB_TYPES = ["probe_asset"];
+/** Gemini のキーがない間は、検査（probe_asset）だけを行う。キーを入れると文字起こし・観察も動く */
+const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY);
+const JOB_TYPES = HAS_GEMINI ? ["probe_asset", "transcribe", "analyze", "analyze_project"] : ["probe_asset", "analyze_project"];
+let gemini: GeminiLike | null = null;
+const getGemini = () => (gemini ??= createGemini());
 const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 3000);
 const PURGE_EVERY_MS = 60 * 60 * 1000;
 /** Cloud Run Jobs 等で「キューが空になったら終了」したいときは WORKER_EXIT_WHEN_IDLE=1 */
 const EXIT_WHEN_IDLE = process.env.WORKER_EXIT_WHEN_IDLE === "1";
 
 type Job = { id: string; type: string; project_id: string; asset_id: string | null; attempts: number; max_attempts: number };
+type Usage = { tokens?: number; costJpy?: number };
 
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
@@ -42,8 +52,18 @@ async function claim(): Promise<Job | null> {
   return (data as Job[] | null)?.[0] ?? null;
 }
 
-async function succeed(job: Job, result: unknown) {
-  await admin.from("jobs").update({ status: "succeeded", result, error: null, finished_at: new Date().toISOString() }).eq("id", job.id);
+async function succeed(job: Job, result: Usage & Record<string, unknown>) {
+  await admin
+    .from("jobs")
+    .update({
+      status: "succeeded",
+      result,
+      error: null,
+      tokens: result.tokens ?? 0,
+      cost_jpy: result.costJpy ?? 0,
+      finished_at: new Date().toISOString(),
+    })
+    .eq("id", job.id);
 }
 
 async function fail(job: Job, err: unknown) {
@@ -55,19 +75,20 @@ async function fail(job: Job, err: unknown) {
     // 自動で再試行（30秒・60秒後）
     const runAfter = new Date(Date.now() + 30_000 * job.attempts).toISOString();
     await admin.from("jobs").update({ status: "queued", run_after: runAfter, error: message, locked_at: null, locked_by: null }).eq("id", job.id);
-    if (job.asset_id) await admin.from("assets").update({ status: "uploaded" }).eq("id", job.asset_id);
+    if (job.type === "probe_asset" && job.asset_id) await admin.from("assets").update({ status: "uploaded" }).eq("id", job.asset_id);
     log(`再試行を予約 job=${job.id} attempts=${job.attempts}: ${message}`);
     return;
   }
 
   await admin.from("jobs").update({ status: "failed", error: message, finished_at: new Date().toISOString() }).eq("id", job.id);
-  if (job.asset_id) {
+  if (job.type === "probe_asset" && job.asset_id) {
     await admin
       .from("assets")
       .update({ status: "failed", error_code: permanent ? err.code : "processing_failed", error_message: message })
       .eq("id", job.asset_id);
-    await finalizeProjectIfSettled(admin, job.project_id);
   }
+  // 文字起こし・観察の失敗は、その素材の情報が欠けるだけで先へ進める
+  await advancePipeline(admin, job.project_id, log);
   log(`失敗 job=${job.id}: ${message}`);
 }
 
@@ -75,14 +96,27 @@ async function handle(job: Job) {
   switch (job.type) {
     case "probe_asset": {
       if (!job.asset_id) throw new PermanentAssetError("processing_failed", "asset_id がありません");
-      const { projectId, info } = await probeAsset(admin, job.asset_id);
+      const { info } = await probeAsset(admin, job.asset_id);
       await succeed(job, info);
-      await finalizeProjectIfSettled(admin, projectId);
-      return;
+      break;
     }
+    case "transcribe": {
+      if (!job.asset_id) throw new PermanentAssetError("processing_failed", "asset_id がありません");
+      await succeed(job, await transcribe(admin, getGemini(), job.asset_id));
+      break;
+    }
+    case "analyze": {
+      if (!job.asset_id) throw new PermanentAssetError("processing_failed", "asset_id がありません");
+      await succeed(job, await analyze(admin, getGemini(), job.asset_id));
+      break;
+    }
+    case "analyze_project":
+      await succeed(job, await analyzeProject(admin, job.project_id));
+      break;
     default:
       throw new PermanentAssetError("processing_failed", `未対応のジョブです: ${job.type}`);
   }
+  await advancePipeline(admin, job.project_id, log);
 }
 
 /** 期限（30日）を過ぎた元素材とプレビュー用素材を削除する（下書き・書き出しは残す） */
@@ -111,7 +145,7 @@ async function purgeExpired() {
 }
 
 async function main() {
-  log(`ワーカー起動 id=${WORKER_ID}`);
+  log(`ワーカー起動 id=${WORKER_ID}${HAS_GEMINI ? "" : "（GEMINI_API_KEY が未設定のため、文字起こし・観察は止めています）"}`);
   let lastPurge = 0;
   while (!stopping) {
     if (Date.now() - lastPurge > PURGE_EVERY_MS) {
