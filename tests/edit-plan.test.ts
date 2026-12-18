@@ -64,3 +64,31 @@ describe("編集計画JSON", () => {
     expect(validatePlanRules(plan).length).toBe(2);
   });
 });
+
+describe("複数素材を1本にまとめる", () => {
+  it("10本の素材から、素材をまたいで並べ替えた編集計画を受け付ける", () => {
+    const durations = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`a_${i + 1}`, 30]));
+    const plan = EditPlanSchema.parse({
+      version: 1,
+      canvas: { w: 1080, h: 1920, fps: 30 },
+      clips: [
+        { id: "c1", asset: "a_7", in: 3, out: 5.5 }, // 7本目の見せ場を冒頭へ
+        { id: "c2", asset: "a_1", in: 0.5, out: 8 },
+        { id: "c3", asset: "a_3", in: 10, out: 14 }, // 2本目は撮り直しなので使わない
+        { id: "c4", asset: "a_10", in: 0, out: 6 },
+      ],
+      captions: [{ id: "t1", start: 0, end: 2, text: "結論から言います" }],
+    });
+    expect(planDuration(plan)).toBe(20);
+    expect(validatePlanRules(plan, durations)).toEqual([]);
+  });
+
+  it("どの素材にもない asset を指すクリップは検出する", () => {
+    const plan = EditPlanSchema.parse({
+      version: 1,
+      canvas: { w: 1080, h: 1920, fps: 30 },
+      clips: [{ id: "c1", asset: "a_11", in: 0, out: 1 }],
+    });
+    expect(validatePlanRules(plan, { a_1: 10 })[0].message).toContain("存在しない素材");
+  });
+});
