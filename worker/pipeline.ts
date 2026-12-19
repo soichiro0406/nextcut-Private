@@ -6,7 +6,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *   uploaded → transcribing（音声のある動画ごとに transcribe）
  *   transcribing →（全部終わる）→ analyzing（動画ごとに analyze）
  *   analyzing →（全部終わる）→ analyze_project を1つ → 終わったら planning
- *   planning から先（下書きの作成）はスプリント3で追加する。
+ *   planning → plan を1つ → 成功したら draft_ready（下書きはブラウザで Remotion Player が再生する）
+ *   書き出し用の描画（rendering）は S6 で追加する。
  * 文字起こしや観察が失敗しても、その素材の情報が欠けるだけで先へ進める（F03の例外対応）。
  */
 
@@ -42,6 +43,12 @@ export function decideNext(status: string, assets: PAsset[], jobs: PJob[]): Step
       if (!project.every(terminal)) return null;
       return { from: status, to: "planning", enqueue: [] };
     }
+    case "planning": {
+      const plans = ofType("plan");
+      if (plans.length === 0) return { from: status, to: status, enqueue: [{ type: "plan", asset_id: null }] };
+      if (!plans.every(terminal)) return null;
+      return { from: status, to: plans.some((j) => j.status === "succeeded") ? "draft_ready" : "failed", enqueue: [] };
+    }
     default:
       return null;
   }
@@ -68,7 +75,7 @@ export async function advancePipeline(admin: SupabaseClient, projectId: string, 
       const { error } = await admin
         .from("jobs")
         .insert(step.enqueue.map((e) => ({ project_id: projectId, user_id: project.user_id, asset_id: e.asset_id, type: e.type })));
-      // analyze_project は1件だけ（一意制約）。重複は無視する
+      // analyze_project・plan は1件だけ（一意制約）。重複は無視する
       if (error && error.code !== "23505") throw new Error(`次のジョブを登録できませんでした: ${error.message}`);
       if (error) return;
     }

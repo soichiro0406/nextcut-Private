@@ -26,8 +26,18 @@ export const JOB_STATUSES = ["queued", "running", "succeeded", "failed"] as cons
 export const JobStatus = z.enum(JOB_STATUSES);
 export type JobStatus = z.infer<typeof JobStatus>;
 
-/** ジョブの種類。S1: probe_asset、S2: transcribe・analyze・analyze_project。以降のスプリントで追加する */
-export const JOB_TYPES = ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "render", "diagnose", "export"] as const;
+/** ジョブの種類。S1: probe_asset、S2: transcribe・analyze・analyze_project、S3: plan・analyze_reference（F16）。以降のスプリントで追加する */
+export const JOB_TYPES = [
+  "probe_asset",
+  "transcribe",
+  "analyze",
+  "analyze_project",
+  "plan",
+  "analyze_reference",
+  "render",
+  "diagnose",
+  "export",
+] as const;
 export const JobType = z.enum(JOB_TYPES);
 export type JobType = z.infer<typeof JobType>;
 

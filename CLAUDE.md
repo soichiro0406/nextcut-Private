@@ -47,7 +47,7 @@ YouTube長尺＋縦型ショート（TikTok・YouTubeショート）の投稿者
 | F16 | お手本インプット（YouTubeの動画・投稿者を指定して「この人みたいに」編集。型だけ真似し、内容はコピーしない。詳細 `docs/specs/F16-reference-style.md`） | MVP（S3a） |
 
 ## 開発計画（第12章を2026-12-16に改訂）
-S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** → S3 下書き②（編集計画JSON・お手本カードを入力に追加・Remotion・簡易エディタ。**本人の修正を記録**）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種・寄り・切り替え・色・音・画面要素）**→ S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 規制チェックと文字周り → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
+S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** ✅ → S3 下書き②（編集計画JSON ✅AIなし版・Claude版はこれから／お手本カードを入力に追加 ✅／Remotion Player で再生 ✅／簡易エディタ。**本人の修正を記録**）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種・寄り・切り替え・色・音・画面要素）**→ S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 規制チェックと文字周り → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
 テスト版までは約3.5〜4か月（週10時間）。各スプリントの終わりに、計画書の受け入れ基準と例外表をテスト観点にして確認する。
 
 ## 技術構成
@@ -66,9 +66,12 @@ src/lib/supabase/            client（ブラウザ）/ server（RLSが効く）/
 src/lib/schemas/             status.ts（状態・種類）、edit-plan.ts（編集計画JSONと検証ルール）、api.ts（APIの入出力）
 src/lib/upload/              rules.ts（形式・容量・長さの規則、保存パス）、tus-upload.ts（再開可能アップロード）
 src/app/api/projects/        POST 作成 / GET 取得 / POST assets/:assetId/complete（検査ジョブ登録）
-src/app/projects/            一覧・新規アップロード・状態表示（Realtime）
+src/app/projects/            一覧・新規アップロード・状態表示（Realtime）・下書きの再生（draft-player）・お手本の選択
+src/app/references/          お手本ライブラリ（F16）。API は src/app/api/references/、選択は api/projects/[id]/reference
+src/remotion/                DraftVideo.tsx（編集計画JSONを描く Remotion の部品。Player と書き出しで共通）
 worker/                      index.ts（ジョブループ・再試行・30日削除）、pipeline.ts（状態の遷移）、probe.ts（ffprobe/ffmpeg）、storage.ts
-worker/jobs/                 probe-asset / transcribe（文字起こし＋無音＋フィラー）/ analyze（Gemini観察）/ analyze-project（撮り直し重複）
+worker/jobs/                 probe-asset / transcribe（文字起こし＋無音＋フィラー）/ analyze（Gemini観察）/ analyze-project（撮り直し重複）/ plan（下書き）/ analyze-reference（お手本カード、YouTube URLをGeminiに直接渡す）
+worker/plan/rules.ts         AIなしで編集計画JSONを作る（Claude版の予備・比較の基準）
 worker/ai/                   gateway.ts（AI呼び出し）、prompts.ts（指示文）、pricing.ts（料金表）
 worker/analysis/cuts.ts      無音・フィラー・撮り直しの検出（AIを使わない部分）
 supabase/migrations/         SQL（SQL Editor に貼って実行）
@@ -76,12 +79,12 @@ tests/                       vitest（ffmpeg があれば実ファイルで変�
 ```
 
 ## データとルール
-- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）。以降 edit_plans, change_logs, renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
+- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）、reference_styles / edit_plans（S3。jobs は project_id か reference_id のどちらかを持つ）。以降 change_logs, renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
 - 全テーブルに RLS。本人は自分の行を読めるだけ。状態の更新・ジョブ登録はサーバー（admin）だけが行う。admin を使う前に必ず本人の権限で所有を確かめる
 - Storage は非公開バケット `assets`、パスは `{user_id}/{project_id}/{asset_id}/original.{ext}`。派生物は同じフォルダに `preview.mp4` `audio.m4a` `preview.jpg`
 - 元素材は30日、書き出しは7日で削除。ジョブは初回＋自動再試行2回。壊れた・非対応の素材は再試行せず、その素材だけ除外して続行
 - 分析の時刻はすべて「その素材の先頭からの秒」。transcripts.words は文節ごと。撮り直しは最後のテイクを残す候補（最終判断はS3の下書きAI）
-- プロジェクトの状態: uploading → uploaded → transcribing → analyzing → planning → rendering → draft_ready → diagnosing → diagnosed → exporting → exported（failed）
+- プロジェクトの状態: uploading → uploaded → transcribing → analyzing → planning → （rendering は書き出し用、S6）→ draft_ready → diagnosing → diagnosed → exporting → exported（failed）
 - 編集計画JSON: 表現（テロップのテンプレート・寄り・切り替え・色・BGM・効果音・画面要素）も「どこに何を使うか」として JSON に書き、見た目は Remotion の部品が決める。clips は素材をまたいで並べられる（各 clip が asset を指す）。時刻は秒・小数2桁、clips の並び＝再生順、テロップは1行16字・2行まで。AIは動画を直接いじらず JSON を書く。変更は JSON Patch（RFC 6902）で記録
 - 規制チェックは点数に混ぜず、別の警告として必ず表示。「法的助言ではない」と明示
 - AIへの禁止事項: 効果の断定（必ずバズる等）、外見への否定的な言及、薬機法に触れる言い回しの提案

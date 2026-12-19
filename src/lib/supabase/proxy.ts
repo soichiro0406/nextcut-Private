@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 /** ログインが必要なパス */
-const PROTECTED_PREFIXES = ["/projects"];
+const PROTECTED_PREFIXES = ["/projects", "/references"];
 
 /**
  * リクエストごとにログイン情報（Cookie）を更新し、未ログインで保護ページに来たらログイン画面へ送る。

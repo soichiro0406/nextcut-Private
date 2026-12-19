@@ -1,6 +1,6 @@
 /**
  * NextCut 処理ワーカー
- * jobs 表からジョブを1件ずつ取り出して処理する。手元では `npm run worker`、本番は Cloud Run で動かす。
+ * jobs 表からジョブを1件ずつ取り出して処理する。手元では `npm run worker`、本番は Railway で動かす（開発中は本人のPC）。
  * 必要な環境変数: NEXT_PUBLIC_SUPABASE_URL（または SUPABASE_URL）、SUPABASE_SECRET_KEY
  */
 import { existsSync } from "node:fs";
@@ -10,6 +10,8 @@ import { ASSET_BUCKET } from "../src/lib/upload/rules";
 import { createGemini, type GeminiLike } from "./ai/gateway";
 import { analyze } from "./jobs/analyze";
 import { analyzeProject } from "./jobs/analyze-project";
+import { analyzeReference, referenceFailureMessage } from "./jobs/analyze-reference";
+import { planProject } from "./jobs/plan";
 import { probeAsset } from "./jobs/probe-asset";
 import { transcribe } from "./jobs/transcribe";
 import { advancePipeline } from "./pipeline";
@@ -28,7 +30,10 @@ const admin: SupabaseClient = createClient(url, key, { auth: { persistSession: f
 const WORKER_ID = `${hostname()}-${process.pid}`;
 /** Gemini のキーがない間は、検査（probe_asset）だけを行う。キーを入れると文字起こし・観察も動く */
 const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY);
-const JOB_TYPES = HAS_GEMINI ? ["probe_asset", "transcribe", "analyze", "analyze_project"] : ["probe_asset", "analyze_project"];
+/** plan（AIなしの下書き）はキーがなくても動く */
+const JOB_TYPES = HAS_GEMINI
+  ? ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "analyze_reference"]
+  : ["probe_asset", "analyze_project", "plan"];
 let gemini: GeminiLike | null = null;
 const getGemini = () => (gemini ??= createGemini());
 const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 3000);
@@ -36,7 +41,7 @@ const PURGE_EVERY_MS = 60 * 60 * 1000;
 /** Cloud Run Jobs 等で「キューが空になったら終了」したいときは WORKER_EXIT_WHEN_IDLE=1 */
 const EXIT_WHEN_IDLE = process.env.WORKER_EXIT_WHEN_IDLE === "1";
 
-type Job = { id: string; type: string; project_id: string; asset_id: string | null; attempts: number; max_attempts: number };
+type Job = { id: string; type: string; project_id: string | null; reference_id: string | null; asset_id: string | null; attempts: number; max_attempts: number };
 type Usage = { tokens?: number; costJpy?: number };
 
 let stopping = false;
@@ -87,8 +92,11 @@ async function fail(job: Job, err: unknown) {
       .update({ status: "failed", error_code: permanent ? err.code : "processing_failed", error_message: message })
       .eq("id", job.asset_id);
   }
+  if (job.type === "analyze_reference" && job.reference_id) {
+    await admin.from("reference_styles").update({ status: "failed", error: referenceFailureMessage(message) }).eq("id", job.reference_id);
+  }
   // 文字起こし・観察の失敗は、その素材の情報が欠けるだけで先へ進める
-  await advancePipeline(admin, job.project_id, log);
+  if (job.project_id) await advancePipeline(admin, job.project_id, log);
   log(`失敗 job=${job.id}: ${message}`);
 }
 
@@ -111,12 +119,21 @@ async function handle(job: Job) {
       break;
     }
     case "analyze_project":
+      if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
       await succeed(job, await analyzeProject(admin, job.project_id));
       break;
+    case "plan":
+      if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
+      await succeed(job, await planProject(admin, job.project_id));
+      break;
+    case "analyze_reference":
+      if (!job.reference_id) throw new PermanentAssetError("processing_failed", "reference_id がありません");
+      await succeed(job, await analyzeReference(admin, getGemini(), job.reference_id));
+      return;
     default:
       throw new PermanentAssetError("processing_failed", `未対応のジョブです: ${job.type}`);
   }
-  await advancePipeline(admin, job.project_id, log);
+  if (job.project_id) await advancePipeline(admin, job.project_id, log);
 }
 
 /** 期限（30日）を過ぎた元素材とプレビュー用素材を削除する（下書き・書き出しは残す） */

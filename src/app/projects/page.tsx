@@ -17,9 +17,14 @@ export default async function ProjectsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">マイ動画</h1>
-        <form action="/auth/signout" method="post">
-          <button className="text-sm text-slate-500 hover:text-foreground">ログアウト</button>
-        </form>
+        <div className="flex items-center gap-4">
+          <Link href="/references" className="text-sm text-brand">
+            お手本
+          </Link>
+          <form action="/auth/signout" method="post">
+            <button className="text-sm text-slate-500 hover:text-foreground">ログアウト</button>
+          </form>
+        </div>
       </div>
 
       <Link
