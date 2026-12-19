@@ -2,12 +2,12 @@
 
 import { Player } from "@remotion/player";
 import type { EditPlan } from "@/lib/schemas/edit-plan";
-import { DraftVideo } from "@/remotion/DraftVideo";
+import { DraftVideo, totalFrames } from "@/remotion/DraftVideo";
 
 /** 下書きの再生（F03）。編集計画JSONを、その場で Remotion Player が描く */
 export function DraftPlayer({ plan, sources, notes }: { plan: EditPlan; sources: Record<string, string>; notes: string[] }) {
   const { w, h, fps } = plan.canvas;
-  const total = plan.clips.reduce((s, c) => s + Math.max(1, Math.round((c.out - c.in) * fps)), 0);
+  const total = totalFrames(plan);
   const vertical = h > w;
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -39,7 +39,7 @@ export function DraftPlayer({ plan, sources, notes }: { plan: EditPlan; sources:
         </ul>
       )}
       <p className="text-xs text-slate-400">
-        今はAIを使わない自動の下書きです（話している部分をつなぎ、テロップを付けています）。話の流れでの並べ替えや、寄り・切り替え・BGMは次のアップデートで入ります。
+        今はAIを使わない自動の下書きです（話している部分をつなぎ、テロップ・寄り・切り替え・タイトルなどを付けています）。話の流れでの並べ替えと、BGM・効果音・ノイズ除去は次のアップデートで入ります。
       </p>
     </section>
   );

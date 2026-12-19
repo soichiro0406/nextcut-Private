@@ -11,7 +11,7 @@ import { buildRulePlan, type PlanAsset } from "../plan/rules";
 export async function planProject(admin: SupabaseClient, projectId: string) {
   const [{ data: project }, { data: assets }, { data: transcripts }, { data: observations }, { data: analysis }, { data: last }] =
     await Promise.all([
-      admin.from("projects").select("id, user_id, platform, reference_style_id, reference_strength").eq("id", projectId).single(),
+      admin.from("projects").select("id, user_id, title, memo, platform, reference_style_id, reference_strength").eq("id", projectId).single(),
       admin.from("assets").select("id, kind, status, duration, width, height, rotation, position").eq("project_id", projectId).order("position"),
       admin.from("transcripts").select("asset_id, words, fillers").eq("project_id", projectId),
       admin.from("observations").select("asset_id, scenes").eq("project_id", projectId),
@@ -40,6 +40,8 @@ export async function planProject(admin: SupabaseClient, projectId: string) {
     scenes: Object.fromEntries((observations ?? []).map((o) => [o.asset_id, o.scenes as Scene[]])),
     retakes: (analysis?.retakes as Retake[] | undefined) ?? [],
     reference,
+    title: project.title,
+    memo: project.memo,
   });
 
   // AIの出力と同じ検証を通す（ルールの不具合を早く見つけるため）

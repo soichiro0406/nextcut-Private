@@ -5,6 +5,7 @@ import { z } from "zod";
  * AIは動画を直接いじらず、必ずこのJSONを書く。描画はプログラムが行う。
  * AIの出力もアプリの入力も、同じこの型で検証する。
  * S1では型と検証ルールのみ。生成はS3、描画はS3、差分（JSON Patch）はS4で使う。
+ * S3b（表現パック）で、テロップの型・切り替え・寄り・色・画面要素を足した（どれも省略可で、昔の計画もそのまま読める）。
  */
 
 /** 時刻は秒・小数2桁 */
@@ -12,6 +13,35 @@ const Seconds = z.number().min(0).transform((n) => Math.round(n * 100) / 100);
 
 export const CAPTION_MAX_CHARS_PER_LINE = 16;
 export const CAPTION_MAX_LINES = 2;
+/** 縦の画面（ショート）は文字を大きく見せるため、1行12字までにする（ルールの上限16字の内側） */
+export const CAPTION_MAX_CHARS_VERTICAL = 12;
+export const captionMaxChars = (canvas: { w: number; h: number }) =>
+  canvas.h > canvas.w ? CAPTION_MAX_CHARS_VERTICAL : CAPTION_MAX_CHARS_PER_LINE;
+
+/** テロップのテンプレート（docs/specs/editing-quality.md「必須の表現」） */
+export const CAPTION_TEMPLATES = [
+  "simple",
+  "pop",
+  "beauty",
+  "bold_yellow",
+  "box_black",
+  "pastel",
+  "neon",
+  "karaoke",
+  "typewriter",
+  "outline_color",
+] as const;
+export const CaptionTemplate = z.enum(CAPTION_TEMPLATES);
+export type CaptionTemplate = z.infer<typeof CaptionTemplate>;
+
+/** クリップの入り方（切り替え）。前のクリップと重ねないので、全体の長さは変わらない */
+export const TRANSITIONS = ["cut", "fade", "flash", "zoom_in", "zoom_out", "slide_left", "slide_up", "whip"] as const;
+export const Transition = z.enum(TRANSITIONS);
+export type Transition = z.infer<typeof Transition>;
+
+export const COLOR_PRESETS = ["natural", "bright", "warm", "cool", "beauty", "vivid", "mono"] as const;
+export const ColorPreset = z.enum(COLOR_PRESETS);
+export type ColorPreset = z.infer<typeof ColorPreset>;
 
 export const Clip = z.object({
   id: z.string().min(1),
@@ -24,6 +54,10 @@ export const Clip = z.object({
       zoom: z.number().min(1).max(3).default(1),
     })
     .optional(),
+  /** このクリップの入り方（秒は切り替えにかける長さ） */
+  transition_in: z.object({ type: Transition, dur: z.number().min(0.05).max(1.5).default(0.3) }).optional(),
+  /** 素材ごとの明るさの差をそろえる補正（1=そのまま） */
+  brightness: z.number().min(0.5).max(1.8).optional(),
 });
 
 export const Caption = z.object({
@@ -33,13 +67,28 @@ export const Caption = z.object({
   text: z.string().min(1),
   style: z.enum(["normal", "emphasis", "subtle"]).default("normal"),
   pos: z.enum(["top", "center", "bottom"]).default("bottom"),
+  /** 強調する語（text に含まれる部分。差し色で大きく見せる） */
+  highlight: z.string().optional(),
 });
 
+/**
+ * 動きの効果（編集後の時間で指定）。
+ * zoom=ぐっと寄ってそのまま保つ（to=倍率）/ push=ゆっくり寄る / shake=揺れ / flash=白く光る
+ */
 export const Effect = z.object({
-  type: z.enum(["zoom", "shake", "flash"]),
+  type: z.enum(["zoom", "push", "shake", "flash"]),
   at: Seconds,
   dur: Seconds,
   to: z.number().optional(),
+});
+
+/** 画面要素: title=冒頭のタイトル / progress=進行バー / cta=最後の呼びかけ / product=商品名の帯 */
+export const Overlay = z.object({
+  id: z.string().min(1),
+  type: z.enum(["title", "progress", "cta", "product"]),
+  start: Seconds,
+  end: Seconds,
+  text: z.string().optional(),
 });
 
 export const EditPlanSchema = z.object({
@@ -52,6 +101,14 @@ export const EditPlanSchema = z.object({
   clips: z.array(Clip).min(1),
   captions: z.array(Caption).default([]),
   effects: z.array(Effect).default([]),
+  overlays: z.array(Overlay).default([]),
+  look: z
+    .object({
+      caption_template: CaptionTemplate.default("pop"),
+      color: ColorPreset.default("natural"),
+      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#facc15"),
+    })
+    .default({ caption_template: "pop", color: "natural", accent: "#facc15" }),
   audio: z
     .object({
       bgm: z.string().nullable().default(null),
@@ -123,6 +180,24 @@ export function validatePlanRules(plan: EditPlan, assetDurations?: AssetDuration
 
   plan.effects.forEach((e, i) => {
     if (e.at + e.dur > total + 0.01) issues.push({ path: `effects[${i}]`, message: "効果が動画の終わりを超えています" });
+  });
+
+  plan.clips.forEach((c, i) => {
+    if (c.transition_in && c.transition_in.dur > c.out - c.in) {
+      issues.push({ path: `clips[${i}].transition_in`, message: "切り替えがクリップより長くなっています" });
+    }
+  });
+
+  plan.captions.forEach((c, i) => {
+    if (c.highlight && !c.text.includes(c.highlight)) issues.push({ path: `captions[${i}].highlight`, message: "強調する語がテロップに含まれていません" });
+  });
+
+  plan.overlays.forEach((o, i) => {
+    if (o.end <= o.start) issues.push({ path: `overlays[${i}]`, message: "end は start より後でなければなりません" });
+    if (o.end > total + 0.01) issues.push({ path: `overlays[${i}].end`, message: `動画の長さ（${total}秒）を超えています` });
+    if (o.text && [...o.text].length > CAPTION_MAX_CHARS_PER_LINE * CAPTION_MAX_LINES) {
+      issues.push({ path: `overlays[${i}].text`, message: `画面要素の文字は${CAPTION_MAX_CHARS_PER_LINE * CAPTION_MAX_LINES}字までです` });
+    }
   });
 
   return issues;

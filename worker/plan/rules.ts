@@ -8,9 +8,10 @@
  * Claude の編集計画が使えるようになったら、これは「AIが失敗したときの予備」と「比較の基準」になる。
  */
 import type { Filler, Retake, Scene, TimeRange, TranscriptWord } from "../../src/lib/schemas/analysis";
-import { CAPTION_MAX_CHARS_PER_LINE, type EditPlan } from "../../src/lib/schemas/edit-plan";
+import { CAPTION_MAX_CHARS_PER_LINE, captionMaxChars, type EditPlan } from "../../src/lib/schemas/edit-plan";
 import type { ReferenceCard, ReferenceStrength } from "../../src/lib/schemas/reference";
 import { isFiller } from "../analysis/cuts";
+import { addExpressions } from "./expressions";
 
 export type PlanAsset = {
   id: string;
@@ -28,6 +29,9 @@ export type PlanInput = {
   scenes: Record<string, Scene[]>;
   retakes: Retake[];
   reference?: { card: ReferenceCard; strength: ReferenceStrength } | null;
+  /** タイトル（冒頭に出す）と、メモの1行目（商品名の帯に出す） */
+  title?: string | null;
+  memo?: string | null;
 };
 export type PlanOutput = { plan: EditPlan; notes: string[] };
 
@@ -40,7 +44,7 @@ export const TRIM = {
   loose: { pad: 0.25, joinGap: 1.1 },
 } as const;
 
-type Seg = { asset: string; in: number; out: number; words: TranscriptWord[] };
+type Seg = { asset: string; in: number; out: number; words: TranscriptWord[]; hook?: boolean };
 
 function isLandscape(a: PlanAsset): boolean {
   if (!a.width || !a.height) return false;
@@ -147,7 +151,7 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
     if (best && segs.length) {
       const len = Math.min(ref?.hook.seconds ? Math.max(1.2, Math.min(ref.hook.seconds, 3)) : 2, best.s.end - best.s.start);
       if (len >= 0.8) {
-        segs.unshift({ asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [] });
+        segs.unshift({ asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [], hook: true });
         notes.push(`見せ場「${best.s.description.slice(0, 20)}」を冒頭に置きました`);
       }
     }
@@ -172,7 +176,7 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
       const mapped = s.words
         .filter((w) => w.end > s.in && w.start < s.out)
         .map((w) => ({ text: w.text, start: t0 + Math.max(0, w.start - s.in), end: t0 + Math.min(s.out, w.end) - s.in }));
-      let chunks = captionChunks(mapped);
+      let chunks = captionChunks(mapped, captionMaxChars(canvas));
       if (density === "key_points") chunks = chunks.filter((_, k) => k === 0);
       for (const c of chunks) captions.push({ id: "", start: c.start, end: c.end, text: c.text, style: density === "key_points" ? "emphasis" : "normal", pos: captionPos });
     }
@@ -200,8 +204,18 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
     clips,
     captions: validCaptions,
     effects: [],
+    overlays: [],
+    look: { caption_template: "pop", color: "natural", accent: "#facc15" },
     audio: { bgm: null, bgm_gain: -18, ducking: true },
     meta: { target_sec: total },
   };
-  return { plan, notes };
+  const expressed = addExpressions(plan, {
+    platform: input.platform,
+    card: ref,
+    hookClipId: segs[0]?.hook ? "c1" : null,
+    title: input.title,
+    memo: input.memo,
+    scenes: input.scenes,
+  });
+  return { plan: expressed.plan, notes: [...notes, ...expressed.notes] };
 }
