@@ -53,6 +53,8 @@ export const Clip = z.object({
     .object({
       mode: z.enum(["face", "center", "product", "none"]),
       zoom: z.number().min(1).max(3).default(1),
+      /** 切り出す中心の横位置（0=左端〜1=右端）。顔の位置に合わせる */
+      x: z.number().min(0).max(1).optional(),
     })
     .optional(),
   /** このクリップの入り方（秒は切り替えにかける長さ） */

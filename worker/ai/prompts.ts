@@ -2,7 +2,7 @@
  * AIへの指示文（事業計画書 第07章「AIへの指示（2）」）。
  * 変えたら評価用の動画で前後を比べてから使う。版は PROMPT_VERSION で記録する。
  */
-export const PROMPT_VERSION = "s3-2026-12-20";
+export const PROMPT_VERSION = "s3b-2026-12-20";
 
 export const TRANSCRIBE_SYSTEM = `あなたは日本語の動画の文字起こし担当です。
 音声を、話された通りに書き起こしてください。
@@ -25,6 +25,7 @@ export const OBSERVE_SYSTEM = `あなたはショート動画・YouTube動画の
 - showcase: 見る人の目を引く度合い（0〜1）。商品がはっきり映る、表情が良い、動きや変化がある、ほど高い
 - highlight: 動画の冒頭に使えそうな、特に強い場面だけ true（素材全体で多くても3つ）
 - brightness・shaky・face_visible は見た通りに
+- focus_x: 主役（顔、顔がなければ商品や手元）の横の位置を 0〜1 で（0=左端、0.5=真ん中、1=右端）。場面の中で動くなら平均
 - issues: 暗い・ブレ・ピンぼけ・主役が画面から外れる、などがあれば区間と内容を書く
 - summary: 素材全体で何をしている映像か、1〜2文で`;
 

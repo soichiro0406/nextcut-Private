@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Scene, TranscriptWord } from "@/lib/schemas/analysis";
 import { CAPTION_MAX_CHARS_PER_LINE, EditPlanSchema, planDuration, validatePlanRules } from "@/lib/schemas/edit-plan";
-import { buildRulePlan, captionChunks, type PlanAsset } from "../worker/plan/rules";
+import { buildRulePlan, captionChunks, focusX, type PlanAsset } from "../worker/plan/rules";
 import { sampleCard } from "./fixtures";
 
 const w = (text: string, start: number, end: number): TranscriptWord => ({ text, start, end, conf: 0.95 });
@@ -100,7 +100,7 @@ describe("AIなしの下書き（編集計画JSON）", () => {
 
   it("縦の画面に横の素材を入れるときは切り出す", () => {
     const { plan } = buildRulePlan({ ...base, assets: [asset("a", 8, true), asset("b", 4)] });
-    expect(plan.clips.find((c) => c.asset === "a")?.crop?.mode).toBe("face");
+    expect(plan.clips.find((c) => c.asset === "a")?.crop).toMatchObject({ mode: "face", x: 0.5 });
     expect(plan.clips.find((c) => c.asset === "b")?.crop).toBeUndefined();
   });
 
@@ -131,6 +131,19 @@ describe("AIなしの下書き（編集計画JSON）", () => {
 
   it("使える区間がなければ、分かる言葉で失敗する", () => {
     expect(() => buildRulePlan({ platform: "short", assets: [], transcripts: {}, scenes: {}, retakes: [] })).toThrow("区間");
+  });
+});
+
+describe("顔の位置に合わせた切り出し", () => {
+  it("クリップの区間で、主役の横位置を重なった長さで平均する", () => {
+    const sc = [scene(0, 4, { focus_x: 0.2 }), scene(4, 8, { focus_x: 0.8 }), scene(8, 10)];
+    expect(focusX(sc, 0, 4)).toBe(0.2);
+    expect(focusX(sc, 3, 7)).toBe(0.65); // 1秒×0.2 + 3秒×0.8
+    expect(focusX(sc, 8, 10)).toBe(0.5); // 位置が分からない
+    const { plan } = buildRulePlan({ ...base, platform: "long", assets: [asset("a", 8, true)], scenes: { a: [scene(0, 8, { focus_x: 0.3 })] } });
+    expect(plan.clips[0].crop).toBeUndefined(); // 長尺（横の画面）は切り出さない
+    const short = buildRulePlan({ ...base, assets: [asset("a", 8, true), asset("b", 4)], scenes: { a: [scene(0, 8, { focus_x: 0.3 })], b: [] } });
+    expect(short.plan.clips.find((c) => c.asset === "a")?.crop?.x).toBe(0.3);
   });
 });
 

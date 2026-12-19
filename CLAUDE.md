@@ -47,7 +47,7 @@ YouTube長尺＋縦型ショート（TikTok・YouTubeショート）の投稿者
 | F16 | お手本インプット（YouTubeの動画・投稿者を指定して「この人みたいに」編集。型だけ真似し、内容はコピーしない。詳細 `docs/specs/F16-reference-style.md`） | MVP（S3a） |
 
 ## 開発計画（第12章を2026-12-16に改訂）
-S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** ✅ → S3 下書き②（編集計画JSON ✅AIなし版・Claude版はこれから／お手本カードを入力に追加 ✅／Remotion Player で再生 ✅／簡易エディタ。**本人の修正を記録**）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種 ✅・寄り ✅・切り替え ✅・色 ✅・画面要素 ✅・音（ノイズ除去と音量そろえ・BGMの自動ダッキング・効果音）✅・顔追従はこれから。BGM・効果音は自作（`scripts/make-audio-library.py` → `public/audio/`、一覧 `src/lib/audio-library.ts`）。部品は `src/remotion/`、自動で入れるのは `worker/plan/expressions.ts`）**→ S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 規制チェックと文字周り → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
+S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** ✅ → S3 下書き②（編集計画JSON ✅AIなし版・Claude版はこれから／お手本カードを入力に追加 ✅／Remotion Player で再生 ✅／簡易エディタ ✅（テロップ修正・削除、カット削除・並べ替え・寄り、見た目・BGM、50手アンドゥ、版の保存と復元）。**本人の修正を記録** ✅ change_logs に JSON Patch）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種 ✅・寄り ✅・切り替え ✅・色 ✅・画面要素 ✅・音（ノイズ除去と音量そろえ・BGMの自動ダッキング・効果音）✅・顔追従 ✅（Gemini の観察の focus_x で切り出し位置を決める。クリップ内で動く追従はこれから）。BGM・効果音は自作（`scripts/make-audio-library.py` → `public/audio/`、一覧 `src/lib/audio-library.ts`）。部品は `src/remotion/`、自動で入れるのは `worker/plan/expressions.ts`）**→ S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 規制チェックと文字周り → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
 テスト版までは約3.5〜4か月（週10時間）。各スプリントの終わりに、計画書の受け入れ基準と例外表をテスト観点にして確認する。
 
 ## 技術構成
@@ -66,7 +66,7 @@ src/lib/supabase/            client（ブラウザ）/ server（RLSが効く）/
 src/lib/schemas/             status.ts（状態・種類）、edit-plan.ts（編集計画JSONと検証ルール）、api.ts（APIの入出力）
 src/lib/upload/              rules.ts（形式・容量・長さの規則、保存パス）、tus-upload.ts（再開可能アップロード）
 src/app/api/projects/        POST 作成 / GET 取得 / POST assets/:assetId/complete（検査ジョブ登録）
-src/app/projects/            一覧・新規アップロード・状態表示（Realtime）・下書きの再生（draft-player）・お手本の選択
+src/app/projects/            一覧・新規アップロード・状態表示（Realtime）・下書きの再生と簡易エディタ（draft-editor、操作は src/lib/plan-edit.ts、差分は src/lib/json-patch.ts、保存は api/projects/[id]/plans）・お手本の選択
 src/app/references/          お手本ライブラリ（F16）。API は src/app/api/references/、選択は api/projects/[id]/reference
 src/remotion/                DraftVideo.tsx（編集計画JSONを描く Remotion の部品。Player と書き出しで共通）
 worker/                      index.ts（ジョブループ・再試行・30日削除）、pipeline.ts（状態の遷移）、probe.ts（ffprobe/ffmpeg）、storage.ts
@@ -79,7 +79,7 @@ tests/                       vitest（ffmpeg があれば実ファイルで変�
 ```
 
 ## データとルール
-- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）、reference_styles / edit_plans（S3。jobs は project_id か reference_id のどちらかを持つ）。以降 change_logs, renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
+- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）、reference_styles / edit_plans / change_logs（S3。jobs は project_id か reference_id のどちらかを持つ）。以降 renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
 - 全テーブルに RLS。本人は自分の行を読めるだけ。状態の更新・ジョブ登録はサーバー（admin）だけが行う。admin を使う前に必ず本人の権限で所有を確かめる
 - Storage は非公開バケット `assets`、パスは `{user_id}/{project_id}/{asset_id}/original.{ext}`。派生物は同じフォルダに `preview.mp4` `audio.m4a` `preview.jpg`
 - 元素材は30日、書き出しは7日で削除。ジョブは初回＋自動再試行2回。壊れた・非対応の素材は再試行せず、その素材だけ除外して続行

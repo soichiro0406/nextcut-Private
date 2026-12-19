@@ -52,6 +52,20 @@ function isLandscape(a: PlanAsset): boolean {
   return rotated ? a.height > a.width : a.width > a.height;
 }
 
+/** クリップの区間で、主役（顔・商品）がいる横位置の平均（重なった長さで重み付け）。分からなければ真ん中 */
+export function focusX(scenes: Scene[], start: number, end: number): number {
+  let sum = 0;
+  let weight = 0;
+  for (const sc of scenes) {
+    if (sc.focus_x === undefined) continue;
+    const overlap = Math.min(end, sc.end) - Math.max(start, sc.start);
+    if (overlap <= 0) continue;
+    sum += sc.focus_x * overlap;
+    weight += overlap;
+  }
+  return weight ? Math.round((sum / weight) * 100) / 100 : 0.5;
+}
+
 const inside = (t: number, ranges: TimeRange[]) => ranges.some((x) => t >= x.start && t <= x.end);
 
 /** 1つの素材の、話している区間（言いよどみ・撮り直しの前のテイクを除く） */
@@ -170,7 +184,7 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
       asset: s.asset,
       in: s.in,
       out: s.out,
-      crop: vertical && isLandscape(asset) ? { mode: "face", zoom: 1 } : undefined,
+      crop: vertical && isLandscape(asset) ? { mode: "face", zoom: 1, x: focusX(input.scenes[s.asset] ?? [], s.in, s.out) } : undefined,
     });
     if (density !== "minimal" || t0 < 3) {
       const mapped = s.words

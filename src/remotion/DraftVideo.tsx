@@ -155,8 +155,10 @@ function ClipView({ clip, src, fps }: { clip: EditPlan["clips"][number]; src: st
         style={{
           width: "100%",
           height: "100%",
-          // 縦の画面に横の素材を入れるときは、真ん中を切り出す（顔の位置に合わせるのは次の段階）
+          // 縦の画面に横の素材を入れるときは切り出す
           objectFit: clip.crop && clip.crop.mode !== "none" ? "cover" : "contain",
+          // 顔（主役）の位置に合わせて切り出す
+          objectPosition: clip.crop?.x !== undefined ? `${clip.crop.x * 100}% 50%` : undefined,
           transform: clip.crop?.zoom && clip.crop.zoom > 1 ? `scale(${clip.crop.zoom})` : undefined,
           filter: brightness,
         }}

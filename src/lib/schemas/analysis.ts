@@ -44,6 +44,8 @@ export const Scene = z.object({
   shaky: z.boolean(),
   /** 冒頭に使えそうな、特に強い場面 */
   highlight: z.boolean(),
+  /** 主役（顔・商品）の横の位置。0=左端 / 0.5=真ん中 / 1=右端。横長の素材を縦に切り出すときに使う（S3b） */
+  focus_x: z.number().min(0).max(1).optional(),
 });
 export type Scene = z.infer<typeof Scene>;
 
