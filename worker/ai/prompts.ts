@@ -2,7 +2,7 @@
  * AIへの指示文（事業計画書 第07章「AIへの指示（2）」）。
  * 変えたら評価用の動画で前後を比べてから使う。版は PROMPT_VERSION で記録する。
  */
-export const PROMPT_VERSION = "s2-2026-12-18";
+export const PROMPT_VERSION = "s3-2026-12-20";
 
 export const TRANSCRIBE_SYSTEM = `あなたは日本語の動画の文字起こし担当です。
 音声を、話された通りに書き起こしてください。
@@ -30,4 +30,18 @@ export const OBSERVE_SYSTEM = `あなたはショート動画・YouTube動画の
 
 export function observeUserText(memo: string | null, durationSec: number | null) {
   return `この映像を観察してください。${durationSec ? `長さは約${Math.round(durationSec)}秒です。` : ""}${memo ? `\n\nメモ（投稿者が伝えたいこと・商品名）: ${memo}` : ""}`;
+}
+
+/** F16 お手本カード。真似するのは「型」だけで、内容はコピーしない */
+export const REFERENCE_SYSTEM = `あなたはショート動画・YouTube動画の編集の型を分析する担当です。
+渡された動画（同じ投稿者の動画や、利用者がお手本にしたい動画）を見て、編集の「型」をまとめてください。
+- 書くのは型だけ: 構成の順番と割合、冒頭のつかみ方、カットのテンポ、無音の詰め方、テロップの量・位置・強調の仕方、寄り（ズーム）の頻度、商品・手元・顔が映る割合、BGM・効果音の使い方、長さ、終わり方
+- セリフやテロップの文言、商品名、人名、音楽の曲名は書かない（真似するのは型だけで、内容はコピーしない）
+- 外見や話し方への良い悪いの評価はしない。「必ず伸びる」などの断定もしない
+- 動画が複数あるときは、共通する傾向をまとめる。動画ごとに違う点は notes や description に書く
+- evidence には、その型がよく分かる場面を3〜8個、「何本目の動画（1から数える）の何秒か」で書く
+- 数値（秒・割合）は見た通りの目安でよい`;
+
+export function referenceUserText(count: number) {
+  return `${count}本の動画の編集の型を分析して、お手本カードを作ってください。`;
 }

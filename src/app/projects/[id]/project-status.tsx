@@ -37,7 +37,7 @@ type Asset = {
   preview_path: string | null;
 };
 
-const ANALYSIS_STEPS: ProjectStatus[] = ["uploaded", "transcribing", "analyzing", "planning"];
+const ANALYSIS_STEPS: ProjectStatus[] = ["uploaded", "transcribing", "analyzing", "planning", "draft_ready"];
 
 export function ProjectStatusView({
   initialProject,
@@ -104,29 +104,29 @@ export function ProjectStatusView({
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <p className="text-sm text-slate-500">状態</p>
         <p className="text-xl font-semibold">
-          {project.status === "planning" ? "分析完了" : (PROJECT_STATUS_LABEL[project.status] ?? project.status)}
-          {!allSettled && <span className="ml-2 inline-block h-2 w-2 animate-pulse rounded-full bg-brand" />}
+          {PROJECT_STATUS_LABEL[project.status] ?? project.status}
+          {(!allSettled || ["transcribing", "analyzing", "planning"].includes(project.status)) && (
+            <span className="ml-2 inline-block h-2 w-2 animate-pulse rounded-full bg-brand" />
+          )}
         </p>
         {ANALYSIS_STEPS.includes(project.status) && (
           <ol className="mt-3 flex gap-2 text-xs">
-            {(["transcribing", "analyzing", "planning"] as const).map((s, i) => {
+            {(["transcribing", "analyzing", "planning", "draft_ready"] as const).map((s, i) => {
               const idx = ANALYSIS_STEPS.indexOf(project.status);
-              const done = idx > i + 1 || project.status === "planning";
-              const now = idx === i + 1 && project.status !== "planning";
+              const done = idx > i + 1 || project.status === "draft_ready";
+              const now = idx === i + 1 && project.status !== "draft_ready";
               return (
                 <li
                   key={s}
                   className={`flex-1 rounded px-2 py-1 text-center ${done ? "bg-teal-50 text-brand" : now ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-400"}`}
                 >
-                  {["文字起こし", "映像の分析", "分析完了"][i]}
+                  {["文字起こし", "映像の分析", "下書き作成", "完成"][i]}
                 </li>
               );
             })}
           </ol>
         )}
-        {project.status === "planning" && (
-          <p className="mt-2 text-sm text-slate-600">素材の分析が終わりました。下書きの自動作成は次のアップデートで使えるようになります。</p>
-        )}
+        {project.status === "planning" && <p className="mt-2 text-sm text-slate-600">素材の分析が終わりました。下書きを作っています。</p>}
         {project.status === "uploaded" && allSettled && readyCount > 0 && (
           <p className="mt-2 text-sm text-slate-600">素材の取り込みが終わりました。まもなく分析を始めます。</p>
         )}

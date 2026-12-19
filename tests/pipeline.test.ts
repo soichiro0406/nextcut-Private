@@ -45,4 +45,18 @@ describe("処理の流れ", () => {
     expect(decideNext("uploaded", [v("a", "ready", false)], [])).toMatchObject({ to: "transcribing", enqueue: [] });
     expect(decideNext("transcribing", [v("a", "ready", false)], [])).toMatchObject({ to: "analyzing" });
   });
+
+  it("分析が終わったら下書きを1つ作り、できたら下書き完成（失敗なら失敗）", () => {
+    const assets = [v("a")];
+    expect(decideNext("planning", assets, [j("analyze_project", null)])).toEqual({
+      from: "planning",
+      to: "planning",
+      enqueue: [{ type: "plan", asset_id: null }],
+    });
+    expect(decideNext("planning", assets, [j("plan", null, "running")])).toBeNull();
+    expect(decideNext("planning", assets, [j("plan", null)])).toMatchObject({ to: "draft_ready" });
+    expect(decideNext("planning", assets, [j("plan", null, "failed")])).toMatchObject({ to: "failed" });
+    // お手本を変えて作り直すときは、前の成功があっても新しいジョブが終わるまで待つ
+    expect(decideNext("planning", assets, [j("plan", null), j("plan", null, "queued")])).toBeNull();
+  });
 });

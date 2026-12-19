@@ -4,7 +4,7 @@ YouTube長尺・縦型ショートの投稿者向けAI編集アプリ。素材�
 
 - 仕様の正本: 事業計画書 `NextCut_事業計画書_v1.pptx`（第05〜08章が機能・データ・例外、第12章が開発計画）
 - 開発AI向けの要約: [CLAUDE.md](CLAUDE.md)
-- セットアップ手順: [docs/SETUP.md](docs/SETUP.md)、スプリント2の追加分 [docs/SETUP-S2.md](docs/SETUP-S2.md)
+- セットアップ手順: [docs/SETUP.md](docs/SETUP.md)、スプリント2の追加分 [docs/SETUP-S2.md](docs/SETUP-S2.md)、スプリント3の追加分 [docs/SETUP-S3.md](docs/SETUP-S3.md)
 
 ## 進み具合
 
