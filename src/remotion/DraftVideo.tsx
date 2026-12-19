@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { AbsoluteFill, Html5Video, interpolate, Sequence, Series, useCurrentFrame, useVideoConfig } from "remotion";
 import { captionMaxChars, type EditPlan, type Transition } from "@/lib/schemas/edit-plan";
+import { AudioLayer } from "./audio";
 import { Caption } from "./captions";
 import { COLOR_FILTERS } from "./looks";
 import { OverlayView } from "./overlays";
@@ -8,7 +9,7 @@ import { OverlayView } from "./overlays";
 /**
  * 編集計画JSONを、そのまま動画として描く（Remotion）。
  * ブラウザでは Player で下書きを再生し、書き出し（S6）では同じ部品をサーバーで描画する。
- * 表現（S3b）: テロップのテンプレート・切り替え・寄り・色・画面要素。音（BGM・効果音・ノイズ除去）は次の段階で足す。
+ * 表現（S3b）: テロップのテンプレート・切り替え・寄り・色・画面要素・BGM・効果音。
  */
 export type DraftVideoProps = {
   plan: EditPlan;
@@ -28,6 +29,7 @@ export function DraftVideo({ plan, sources }: DraftVideoProps) {
   const look = plan.look;
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
+      <AudioLayer plan={plan} totalFrames={total} />
       <CameraLayer plan={plan}>
         <AbsoluteFill style={{ filter: COLOR_FILTERS[look.color] }}>
           <Series>

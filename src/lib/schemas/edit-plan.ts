@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SFX_NAMES } from "../audio-library";
 
 /**
  * 編集計画JSON（事業計画書 第07章）。
@@ -111,11 +112,15 @@ export const EditPlanSchema = z.object({
     .default({ caption_template: "pop", color: "natural", accent: "#facc15" }),
   audio: z
     .object({
+      /** BGM の曲の id（src/lib/audio-library.ts）。null=BGMなし。一覧にない id は鳴らさない（曲の追加に備えて文字列のまま） */
       bgm: z.string().nullable().default(null),
       bgm_gain: z.number().max(0).default(-18),
+      /** 声がある間は BGM を下げる */
       ducking: z.boolean().default(true),
+      /** 効果音（編集後の時間） */
+      sfx: z.array(z.object({ at: Seconds, name: z.enum(SFX_NAMES), gain: z.number().max(6).default(-6) })).default([]),
     })
-    .default({ bgm: null, bgm_gain: -18, ducking: true }),
+    .default({ bgm: null, bgm_gain: -18, ducking: true, sfx: [] }),
   meta: z
     .object({
       target_sec: z.number().positive().optional(),
@@ -190,6 +195,10 @@ export function validatePlanRules(plan: EditPlan, assetDurations?: AssetDuration
 
   plan.captions.forEach((c, i) => {
     if (c.highlight && !c.text.includes(c.highlight)) issues.push({ path: `captions[${i}].highlight`, message: "強調する語がテロップに含まれていません" });
+  });
+
+  plan.audio.sfx.forEach((x, i) => {
+    if (x.at > total + 0.01) issues.push({ path: `audio.sfx[${i}].at`, message: "効果音が動画の終わりより後にあります" });
   });
 
   plan.overlays.forEach((o, i) => {

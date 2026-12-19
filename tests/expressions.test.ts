@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Scene } from "@/lib/schemas/analysis";
 import { EditPlanSchema, type EditPlan, validatePlanRules } from "@/lib/schemas/edit-plan";
-import { addExpressions, chooseTemplate, chooseTransition, pickHighlight } from "../worker/plan/expressions";
+import { bgmVolumeAt, speechRanges } from "@/remotion/audio";
+import { addExpressions, chooseBgm, chooseTemplate, chooseTransition, pickHighlight } from "../worker/plan/expressions";
 import { sampleCard } from "./fixtures";
 
 const scene = (start: number, end: number, extra: Partial<Scene> = {}): Scene => ({
@@ -117,5 +118,40 @@ describe("表現パック（AIなし）", () => {
     const old = EditPlanSchema.parse({ version: 1, canvas: { w: 1080, h: 1920, fps: 30 }, clips: [{ id: "c1", asset: "a", in: 0, out: 1 }] });
     expect(old.look).toEqual({ caption_template: "pop", color: "natural", accent: "#facc15" });
     expect(old.overlays).toEqual([]);
+  });
+
+  it("BGMと効果音: ショートは明るい曲・効果音は少し（間隔をあける）、長尺は落ち着いた曲で効果音なし", () => {
+    const { plan, notes } = addExpressions(basePlan(), ctx());
+    expect(plan.audio.bgm).toBe("light_pop");
+    expect(plan.audio.bgm_gain).toBe(-22);
+    const names = plan.audio.sfx.map((x) => x.name);
+    expect(names).toContain("sparkle"); // 見せ場の後のフラッシュ
+    expect(names.at(-1)).toBe("ding"); // 最後の呼びかけ
+    const nonDing = plan.audio.sfx.filter((x) => x.name !== "ding").map((x) => x.at);
+    nonDing.forEach((at, i) => i > 0 && expect(at - nonDing[i - 1]).toBeGreaterThanOrEqual(5));
+    expect(validatePlanRules(plan)).toEqual([]);
+    expect(notes.join()).toContain("BGM");
+
+    const long = addExpressions(basePlan(), ctx({ platform: "long", hookClipId: null }));
+    expect(long.plan.audio.bgm).toBe("calm");
+    expect(long.plan.audio.sfx).toEqual([]);
+  });
+
+  it("お手本に寄せる: BGMなし・目立つBGM・落ち着いた曲", () => {
+    expect(chooseBgm({ ...sampleCard, audio: { bgm: "none", sound_effects: "none" } }, "short").bgm).toBeNull();
+    expect(chooseBgm({ ...sampleCard, audio: { bgm: "prominent", sound_effects: "few" } }, "short").gain).toBe(-16);
+    expect(chooseBgm({ ...sampleCard, summary: "落ち着いた雰囲気で語る" }, "short").bgm).toBe("chill");
+  });
+
+  it("BGMは声の間だけ小さくなり、最初と最後はふわっと", () => {
+    const plan = basePlan();
+    const ranges = speechRanges(plan);
+    expect(ranges).toEqual([[2, 5]]); // 続くテロップはひとまとめ
+    const base = 0.1;
+    expect(bgmVolumeAt(1, base, ranges, true, 13)).toBeCloseTo(0.1);
+    expect(bgmVolumeAt(3, base, ranges, true, 13)).toBeCloseTo(0.035);
+    expect(bgmVolumeAt(3, base, ranges, false, 13)).toBeCloseTo(0.1);
+    expect(bgmVolumeAt(0, base, ranges, true, 13)).toBe(0);
+    expect(bgmVolumeAt(13, base, ranges, true, 13)).toBe(0);
   });
 });

@@ -1,11 +1,13 @@
 /**
  * 表現パック（S3b）を下書きに入れる（AIなし）。docs/specs/editing-quality.md の「必須の表現」のうち、
  * テロップの型・寄り・切り替え・明るさの補正・画面要素（タイトル・進行バー・呼びかけ・商品名）を決める。
- * お手本カードがあれば、その量や雰囲気に寄せる。音（BGM・効果音・ノイズ除去）は次の段階。
+ * BGM（声の間は下げる）と効果音も決める。声のノイズ除去・音量はプレビュー作成時に処理済み（worker/probe.ts）。
+ * お手本カードがあれば、その量や雰囲気に寄せる。
  */
 import type { Scene } from "../../src/lib/schemas/analysis";
 import type { CaptionTemplate, EditPlan, Transition } from "../../src/lib/schemas/edit-plan";
 import type { ReferenceCard } from "../../src/lib/schemas/reference";
+import type { BgmId, SfxName } from "../../src/lib/audio-library";
 
 export type ExpressionContext = {
   platform: "short" | "long";
@@ -64,6 +66,17 @@ function ctaText(card: ReferenceCard | null, platform: "short" | "long"): string
   if (/コメント/.test(e)) return "コメントしてね";
   if (/いいね/.test(e)) return "いいねしてね";
   return platform === "short" ? "フォローしてね" : "チャンネル登録してね";
+}
+
+export function chooseBgm(card: ReferenceCard | null, platform: "short" | "long"): { bgm: BgmId | null; gain: number } {
+  if (card?.audio.bgm === "none") return { bgm: null, gain: -18 };
+  const text = card ? `${card.summary} ${card.pacing.notes}` : "";
+  const calm = /落ち着|ゆったり|しっとり|チル/.test(text);
+  const lively = /テンポ(が)?(速|よ)|元気|はずむ|勢い/.test(text);
+  const bgm: BgmId = platform === "long" ? (lively ? "light_pop" : "calm") : calm ? "chill" : lively ? "bright" : "light_pop";
+  // 声より十分小さく（下げたときにさらに -9dB 程度になる）
+  const gain = card?.audio.bgm === "prominent" ? -16 : card?.audio.bgm === "quiet" ? -26 : platform === "long" ? -26 : -22;
+  return { bgm, gain };
 }
 
 export function addExpressions(plan: EditPlan, ctx: ExpressionContext): { plan: EditPlan; notes: string[] } {
@@ -154,6 +167,32 @@ export function addExpressions(plan: EditPlan, ctx: ExpressionContext): { plan: 
   }
   if (total >= 6) overlays.push({ id: "o-cta", type: "cta", start: r2(total - 2.5), end: total, text: ctaText(card, platform) });
   plan.overlays = overlays;
+
+  // BGM と効果音（効果音は多用しない: 量はお手本に合わせ、標準はショート「少し」・長尺「なし」）
+  const { bgm, gain } = chooseBgm(card, platform);
+  const amount = card?.audio.sound_effects ?? (platform === "short" ? "few" : "none");
+  const gap = { none: Infinity, few: 5, many: 2.5 }[amount];
+  const sfx: EditPlan["audio"]["sfx"] = [];
+  const add = (at: number, name: SfxName, g = -6) => {
+    if (gap === Infinity || at < 0 || at > total - 0.1) return;
+    if (sfx.some((x) => Math.abs(x.at - at) < gap && x.name !== "ding")) return;
+    sfx.push({ at: r2(at), name, gain: g });
+  };
+  if (gap !== Infinity) {
+    let at = 0;
+    for (const c of plan.clips) {
+      if (c.transition_in) add(at, c.transition_in.type === "flash" ? "sparkle" : "whoosh", -8);
+      at += c.out - c.in;
+    }
+    for (const cap of plan.captions) if (cap.highlight) add(cap.start, "pop", -10);
+    const title = overlays.find((o) => o.type === "title");
+    if (title) add(0.05, "pop", -8);
+    const cta = overlays.find((o) => o.type === "cta");
+    if (cta) sfx.push({ at: r2(cta.start + 0.1), name: "ding", gain: -10 });
+  }
+  sfx.sort((a, b) => a.at - b.at);
+  plan.audio = { bgm, bgm_gain: gain, ducking: true, sfx };
+  if (bgm) notes.push(`BGMを入れ、話している間は小さくしました${sfx.length ? `。効果音は${sfx.length}か所` : ""}`);
 
   const label: Record<CaptionTemplate, string> = {
     simple: "シンプル",

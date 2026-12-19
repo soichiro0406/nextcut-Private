@@ -206,7 +206,7 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
     effects: [],
     overlays: [],
     look: { caption_template: "pop", color: "natural", accent: "#facc15" },
-    audio: { bgm: null, bgm_gain: -18, ducking: true },
+    audio: { bgm: null, bgm_gain: -18, ducking: true, sfx: [] },
     meta: { target_sec: total },
   };
   const expressed = addExpressions(plan, {
