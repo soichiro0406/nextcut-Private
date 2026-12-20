@@ -1,3 +1,4 @@
+import { normalizeSupabaseUrl } from "@/lib/env";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -14,7 +15,7 @@ export async function updateSession(request: NextRequest) {
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return response; // 未設定の間はトップページで設定方法を案内する
 
-  const supabase = createServerClient(url, key, {
+  const supabase = createServerClient(normalizeSupabaseUrl(url), key, {
     cookies: {
       getAll() {
         return request.cookies.getAll();

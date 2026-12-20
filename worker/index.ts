@@ -16,6 +16,7 @@ import { probeAsset } from "./jobs/probe-asset";
 import { transcribe } from "./jobs/transcribe";
 import { advancePipeline } from "./pipeline";
 import { PermanentAssetError } from "./probe";
+import { normalizeSupabaseUrl } from "../src/lib/env";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -26,7 +27,7 @@ if (!url || !key) {
   process.exit(1);
 }
 
-const admin: SupabaseClient = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+const admin: SupabaseClient = createClient(normalizeSupabaseUrl(url), key, { auth: { persistSession: false, autoRefreshToken: false } });
 const WORKER_ID = `${hostname()}-${process.pid}`;
 /** Gemini のキーがない間は、検査（probe_asset）だけを行う。キーを入れると文字起こし・観察も動く */
 const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY);
