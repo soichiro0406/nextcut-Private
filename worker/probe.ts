@@ -105,13 +105,19 @@ export async function probeFile(file: string, kind: AssetKind): Promise<ProbeInf
 /** 短い辺を最大720pxにする（拡大はしない）。ffmpeg は回転情報を自動で反映する */
 export const SCALE_720 = "scale=w='if(gt(iw,ih),-2,min(720,iw))':h='if(gt(iw,ih),min(720,ih),-2)'";
 
+/**
+ * 声を聞きやすくする音の処理（S3b）: 低い雑音を切り、ノイズを減らし、音量をそろえる（-14 LUFS）。
+ * プレビュー（下書きの再生）にかけ、書き出し（S6）でも同じものを使う。
+ */
+export const VOICE_CLEAN_FILTER = "highpass=f=80,afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11";
+
 export function previewVideoArgs(input: string, output: string, hasAudio: boolean): string[] {
   return [
     "-y", "-v", "error", "-i", input,
     "-map", "0:v:0", ...(hasAudio ? ["-map", "0:a:0"] : []),
     "-vf", `${SCALE_720},format=yuv420p`,
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-    ...(hasAudio ? ["-c:a", "aac", "-b:a", "96k"] : ["-an"]),
+    ...(hasAudio ? ["-af", VOICE_CLEAN_FILTER, "-ar", "48000", "-c:a", "aac", "-b:a", "128k"] : ["-an"]),
     "-movflags", "+faststart",
     output,
   ];

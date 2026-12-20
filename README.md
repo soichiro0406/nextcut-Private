@@ -4,7 +4,7 @@ YouTube長尺・縦型ショートの投稿者向けAI編集アプリ。素材�
 
 - 仕様の正本: 事業計画書 `NextCut_事業計画書_v1.pptx`（第05〜08章が機能・データ・例外、第12章が開発計画）
 - 開発AI向けの要約: [CLAUDE.md](CLAUDE.md)
-- セットアップ手順: [docs/SETUP.md](docs/SETUP.md)、スプリント2の追加分 [docs/SETUP-S2.md](docs/SETUP-S2.md)
+- セットアップ手順: [docs/SETUP.md](docs/SETUP.md)、スプリント2の追加分 [docs/SETUP-S2.md](docs/SETUP-S2.md)、スプリント3の追加分 [docs/SETUP-S3.md](docs/SETUP-S3.md)
 
 ## 進み具合
 
@@ -15,7 +15,7 @@ YouTube長尺・縦型ショートの投稿者向けAI編集アプリ。素材�
 | S2 下書き① | 文字起こし、無音・言い直し検出、Geminiの観察、スマホ対応（PWA） | ✅ |
 | S3 下書き② | 編集計画JSON、検証、Remotionでの描画、簡易エディタ | |
 | S4 診断と反映 | 8項目採点、提案、JSON Patchでの反映、前後比較 | |
-| S5 チェックと文字周り | 規制辞書（化粧品）、文脈判定、キャプション・タグ | |
+| S5 文字周りとチェック | タイトル・キャプション・タグ案、全ジャンル共通の軽い投稿前チェック | |
 | S6 書き出しと課金 | 1080p書き出し、Stripe、クレジット記帳、LP接続 | |
 
 ## よく使うコマンド
