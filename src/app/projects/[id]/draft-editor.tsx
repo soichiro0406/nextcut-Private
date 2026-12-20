@@ -30,7 +30,7 @@ const COLOR_LABEL: Record<ColorPreset, string> = {
   mono: "モノクロ",
 };
 const MAX_UNDO = 50;
-const SOURCE_LABEL: Record<string, string> = { rules: "自動", ai: "AI", user: "手直し" };
+const SOURCE_LABEL: Record<string, string> = { rules: "自動", ai: "AI", user: "手直し", instruction: "指示" };
 
 type Version = { version: number; source: string; created_at: string };
 

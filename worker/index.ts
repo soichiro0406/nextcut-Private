@@ -12,6 +12,7 @@ import { analyze } from "./jobs/analyze";
 import { analyzeProject } from "./jobs/analyze-project";
 import { analyzeReference, referenceFailureMessage } from "./jobs/analyze-reference";
 import { planProject } from "./jobs/plan";
+import { processInstruction } from "./jobs/instruct";
 import { probeAsset } from "./jobs/probe-asset";
 import { transcribe } from "./jobs/transcribe";
 import { advancePipeline } from "./pipeline";
@@ -33,7 +34,7 @@ const WORKER_ID = `${hostname()}-${process.pid}`;
 const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY);
 /** plan（AIなしの下書き）はキーがなくても動く */
 const JOB_TYPES = HAS_GEMINI
-  ? ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "analyze_reference"]
+  ? ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "analyze_reference", "instruct"]
   : ["probe_asset", "analyze_project", "plan"];
 let gemini: GeminiLike | null = null;
 const getGemini = () => (gemini ??= createGemini());
@@ -126,6 +127,10 @@ async function handle(job: Job) {
     case "plan":
       if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
       await succeed(job, await planProject(admin, job.project_id, HAS_GEMINI ? getGemini() : undefined));
+      break;
+    case "instruct":
+      if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
+      await succeed(job, await processInstruction(admin, getGemini(), job.project_id));
       break;
     case "analyze_reference":
       if (!job.reference_id) throw new PermanentAssetError("processing_failed", "reference_id がありません");

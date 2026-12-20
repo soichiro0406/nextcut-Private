@@ -2,7 +2,7 @@
  * 簡易エディタ（F04）の操作。どれも元の計画を変えず、新しい計画を返す。
  * カットを消したり並べ替えたりしたときは、テロップ・効果・効果音・画面要素の時刻も一緒に動かす。
  */
-import type { CaptionTemplate, ColorPreset, EditPlan } from "./schemas/edit-plan";
+import type { CaptionTemplate, ColorPreset, EditPlan, Transition } from "./schemas/edit-plan";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const clone = (p: EditPlan): EditPlan => structuredClone(p);
@@ -110,7 +110,7 @@ export function deleteCaption(plan: EditPlan, captionId: string): EditPlan {
   return next;
 }
 
-export function setLook(plan: EditPlan, look: Partial<{ caption_template: CaptionTemplate; color: ColorPreset }>): EditPlan {
+export function setLook(plan: EditPlan, look: Partial<{ caption_template: CaptionTemplate; color: ColorPreset; accent: string }>): EditPlan {
   const next = clone(plan);
   next.look = { ...next.look, ...look };
   return next;
@@ -152,4 +152,44 @@ export function clipHasZoom(plan: EditPlan, clipId: string): boolean {
 export function clipStartSec(plan: EditPlan, clipId: string): number {
   const i = plan.clips.findIndex((c) => c.id === clipId);
   return i < 0 ? 0 : starts(plan.clips)[i];
+}
+
+/** クリップを、指定した位置（0から数える）へ動かす */
+export function moveClipTo(plan: EditPlan, clipId: string, index: number): EditPlan {
+  const i = plan.clips.findIndex((c) => c.id === clipId);
+  if (i < 0) return plan;
+  const to = Math.max(0, Math.min(plan.clips.length - 1, Math.round(index)));
+  if (to === i) return plan;
+  const next = clone(plan);
+  const [c] = next.clips.splice(i, 1);
+  next.clips.splice(to, 0, c);
+  if (next.clips[0]?.transition_in) delete next.clips[0].transition_in;
+  return retime(plan, next);
+}
+
+/** テロップの強さ・位置・強調する語を変える。captionId="all" なら全部 */
+export function setCaptionStyle(
+  plan: EditPlan,
+  captionId: string,
+  style: Partial<{ style: EditPlan["captions"][number]["style"]; pos: EditPlan["captions"][number]["pos"]; highlight: string | null }>,
+): EditPlan {
+  const next = clone(plan);
+  for (const c of next.captions) {
+    if (captionId !== "all" && c.id !== captionId) continue;
+    if (style.style) c.style = style.style;
+    if (style.pos) c.pos = style.pos;
+    if (style.highlight === null) delete c.highlight;
+    else if (style.highlight && c.text.includes(style.highlight)) c.highlight = style.highlight;
+  }
+  return next;
+}
+
+/** クリップの入り方（切り替え効果）を変える。null で外す。先頭のクリップには付けない */
+export function setTransition(plan: EditPlan, clipId: string, transition: Transition | null): EditPlan {
+  const i = plan.clips.findIndex((c) => c.id === clipId);
+  if (i <= 0) return plan;
+  const next = clone(plan);
+  if (!transition || transition === "cut") delete next.clips[i].transition_in;
+  else next.clips[i].transition_in = { type: transition, dur: next.clips[i].transition_in?.dur ?? 0.3 };
+  return next;
 }

@@ -54,7 +54,7 @@ YouTube長尺＋縦型ショート（TikTok・YouTubeショート）の投稿者
 | F17 | 指示チャット（「もっとテンポよく」など言葉で自由に下書きを直す。AIが編集計画JSONへの JSON Patch を作り、検証して新しい版に。指示と採用・取り消しをカルテに記録。詳細 `docs/specs/F17-instruction-chat.md`） | MVP（S3c） |
 
 ## 開発計画（第12章を2026-12-16に改訂）
-S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** ✅ → S3 下書き②（編集計画JSON ✅AIなし版・AI版 ✅（Gemini が区間を選んで並べる `worker/plan/ai.ts`。Claude への切替は MODELS.plan）／お手本カードを入力に追加 ✅／Remotion Player で再生 ✅／簡易エディタ ✅（テロップ修正・削除、カット削除・並べ替え・寄り、見た目・BGM、50手アンドゥ、版の保存と復元）。**本人の修正を記録** ✅ change_logs に JSON Patch）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種 ✅・寄り ✅・切り替え ✅・色 ✅・画面要素 ✅・音（ノイズ除去と音量そろえ・BGMの自動ダッキング・効果音）✅・顔追従 ✅（Gemini の観察の focus_x で切り出し位置を決める。クリップ内で動く追従はこれから）。BGM・効果音は自作（`scripts/make-audio-library.py` → `public/audio/`、一覧 `src/lib/audio-library.ts`）。部品は `src/remotion/`、自動で入れるのは `worker/plan/expressions.ts`）**→ **S3c 指示チャット（F17、言葉で直す。S4の反映ボタンもこの仕組みを使う）** → S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 文字周り（タイトル・キャプション案）と軽い投稿前チェック → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
+S0 準備 ✅ → S1 取り込み ✅ → S2 下書き①（文字起こし・無音検出・Gemini観察・スマホ対応PWA）✅→ **S3a お手本カード（F16）** ✅ → S3 下書き②（編集計画JSON ✅AIなし版・AI版 ✅（Gemini が区間を選んで並べる `worker/plan/ai.ts`。Claude への切替は MODELS.plan）／お手本カードを入力に追加 ✅／Remotion Player で再生 ✅／簡易エディタ ✅（テロップ修正・削除、カット削除・並べ替え・寄り、見た目・BGM、50手アンドゥ、版の保存と復元）。**本人の修正を記録** ✅ change_logs に JSON Patch）→ **S3b 表現パック（CapCut並みの仕上がり: テロップ10種 ✅・寄り ✅・切り替え ✅・色 ✅・画面要素 ✅・音（ノイズ除去と音量そろえ・BGMの自動ダッキング・効果音）✅・顔追従 ✅（Gemini の観察の focus_x で切り出し位置を決める。クリップ内で動く追従はこれから）。BGM・効果音は自作（`scripts/make-audio-library.py` → `public/audio/`、一覧 `src/lib/audio-library.ts`）。部品は `src/remotion/`、自動で入れるのは `worker/plan/expressions.ts`）**→ **S3c 指示チャット（F17、言葉で直す。S4の反映ボタンもこの仕組みを使う）✅ 基本（edit_instructions、instruct ジョブ、AIは plan-edit の操作を選ぶだけ `src/lib/instruction-ops.ts`、画面 `instruction-chat.tsx`。カルテへの集計・ルールでの即時処理はこれから）** → S4 診断と反映（**採用・却下・手直しと却下理由を記録**）→ **S4.5 カルテ（スタイルカード作成、カルテ画面、採用率の計測、カルテをプロンプトに注入）** → S5 文字周り（タイトル・キャプション案）と軽い投稿前チェック → ここで**テスト版**（他の人に試してもらう）→ S6 書き出しと課金 → F09 振り返り。
 テスト版までは約4〜4.5か月（週10時間）。各スプリントの終わりに、計画書の受け入れ基準と例外表をテスト観点にして確認する。
 
 ## 技術構成
@@ -77,7 +77,7 @@ src/app/projects/            一覧・新規アップロード・状態表示（
 src/app/references/          お手本ライブラリ（F16）。API は src/app/api/references/、選択は api/projects/[id]/reference
 src/remotion/                DraftVideo.tsx（編集計画JSONを描く Remotion の部品。Player と書き出しで共通）
 worker/                      index.ts（ジョブループ・再試行・30日削除）、pipeline.ts（状態の遷移）、probe.ts（ffprobe/ffmpeg）、storage.ts
-worker/jobs/                 probe-asset / transcribe（文字起こし＋無音＋フィラー）/ analyze（Gemini観察）/ analyze-project（撮り直し重複）/ plan（下書き）/ analyze-reference（お手本カード、YouTube URLをGeminiに直接渡す）
+worker/jobs/                 probe-asset / transcribe（文字起こし＋無音＋フィラー）/ analyze（Gemini観察）/ analyze-project（撮り直し重複）/ plan（下書き）/ analyze-reference（お手本カード、YouTube URLをGeminiに直接渡す）/ instruct（指示チャット）
 worker/plan/rules.ts         AIなしで編集計画JSONを作る（AI版の予備・比較の基準）。assemblePlan は共通
 worker/plan/ai.ts            AI版: 区間の候補から使う区間と順番だけをAIに選ばせ、assemblePlan で組み立てる
 worker/ai/                   gateway.ts（AI呼び出し）、prompts.ts（指示文）、pricing.ts（料金表）
@@ -87,7 +87,7 @@ tests/                       vitest（ffmpeg があれば実ファイルで変�
 ```
 
 ## データとルール
-- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）、reference_styles / edit_plans / change_logs（S3。jobs は project_id か reference_id のどちらかを持つ）。以降 renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
+- 表: profiles / projects / assets / jobs（S1）、transcripts / observations / project_analyses（S2）、reference_styles / edit_plans / change_logs（S3。jobs は project_id か reference_id のどちらかを持つ）、edit_instructions（S3c）。以降 renders, diagnoses, suggestions, compliance_findings, style_cards, genres, trend_notes, analytics_snapshots, subscriptions, credit_ledger, prompts を追加する（第07章）
 - 全テーブルに RLS。本人は自分の行を読めるだけ。状態の更新・ジョブ登録はサーバー（admin）だけが行う。admin を使う前に必ず本人の権限で所有を確かめる
 - Storage は非公開バケット `assets`、パスは `{user_id}/{project_id}/{asset_id}/original.{ext}`。派生物は同じフォルダに `preview.mp4` `audio.m4a` `preview.jpg`
 - 元素材は30日、書き出しは7日で削除。ジョブは初回＋自動再試行2回。壊れた・非対応の素材は再試行せず、その素材だけ除外して続行

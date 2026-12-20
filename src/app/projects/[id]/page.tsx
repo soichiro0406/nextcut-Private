@@ -5,6 +5,7 @@ import { getUser } from "@/lib/supabase/server";
 import { ASSET_BUCKET } from "@/lib/upload/rules";
 import { AnalysisView } from "./analysis-view";
 import { DraftEditor } from "./draft-editor";
+import { InstructionChat, type Instruction } from "./instruction-chat";
 import { ProjectStatusView } from "./project-status";
 import { ReferencePicker } from "./reference-picker";
 
@@ -15,7 +16,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
 
   const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: assets }, { data: transcripts }, { data: observations }, { data: analysis }, { data: planRows }, { data: references }] =
+  const [{ data: assets }, { data: transcripts }, { data: observations }, { data: analysis }, { data: planRows }, { data: references }, { data: instructions }] =
     await Promise.all([
       supabase.from("assets").select("*").eq("project_id", id).order("position"),
       supabase.from("transcripts").select("asset_id, text, words, silences, fillers").eq("project_id", id),
@@ -23,6 +24,12 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
       supabase.from("project_analyses").select("retakes, stats").eq("project_id", id).maybeSingle(),
       supabase.from("edit_plans").select("version, source, plan, notes, created_at").eq("project_id", id).order("version", { ascending: false }).limit(30),
       supabase.from("reference_styles").select("id, title").eq("status", "ready").order("created_at", { ascending: false }),
+      supabase
+        .from("edit_instructions")
+        .select("id, text, target, status, understanding, question, message, outcome, remember, from_version, to_version, created_at")
+        .eq("project_id", id)
+        .order("created_at", { ascending: false })
+        .limit(30),
     ]);
 
   // 下書きの再生用に、使う素材のプレビュー（720p）の一時URLを作る（本人の権限で、1時間有効）
@@ -55,6 +62,18 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
           notes={(planRow.notes as string[]) ?? []}
           assetNames={Object.fromEntries((assets ?? []).map((a) => [a.id, a.original_name]))}
           versions={(planRows ?? []).map((r) => ({ version: r.version, source: r.source, created_at: r.created_at }))}
+        />
+      )}
+      {plan && planRow && (
+        <InstructionChat
+          projectId={project.id}
+          version={planRow.version}
+          ready={project.status === "draft_ready"}
+          initial={(instructions ?? []) as Instruction[]}
+          places={[
+            ...plan.clips.map((c, i) => ({ value: `clip:${c.id}`, label: `カット ${i + 1}（${c.id}）` })),
+            ...plan.captions.map((c) => ({ value: `caption:${c.id}`, label: `テロップ「${c.text.slice(0, 12)}」` })),
+          ]}
         />
       )}
       <ReferencePicker
