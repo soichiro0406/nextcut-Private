@@ -2,7 +2,7 @@
  * AIへの指示文（事業計画書 第07章「AIへの指示（2）」）。
  * 変えたら評価用の動画で前後を比べてから使う。版は PROMPT_VERSION で記録する。
  */
-export const PROMPT_VERSION = "s3b-2026-12-20";
+export const PROMPT_VERSION = "s3-ai-plan-2026-12-21";
 
 export const TRANSCRIBE_SYSTEM = `あなたは日本語の動画の文字起こし担当です。
 音声を、話された通りに書き起こしてください。
@@ -45,4 +45,37 @@ export const REFERENCE_SYSTEM = `あなたはショート動画・YouTube動画�
 
 export function referenceUserText(count: number) {
   return `${count}本の動画の編集の型を分析して、お手本カードを作ってください。`;
+}
+
+export const PLAN_SYSTEM = `あなたはショート動画・YouTube動画の編集者です。撮影した素材（複数本）から、投稿できる下書きの「構成」を決めます。
+渡されるのは、素材をまたいだ「区間の候補」（s で始まるid、文字起こしつき）と、冒頭に使える「見せ場の候補」（h で始まるid）です。
+使う区間を選び、再生する順に並べてください。
+- 同じ内容を言い直している区間が複数あれば、一番よいもの（言いよどみが少なく、言い切れているもの。迷ったら後のテイク）を1つだけ使う
+- 話の流れが自然になるように並べ替えてよい（例: つかみ → 本題 → まとめ → 呼びかけ）。アップロードの順番にこだわらない
+- 目安の長さに近づける。長すぎるときは、重要度の低い区間（脱線・繰り返し・前置き）から省く
+- 文の途中で切れて意味が通らなくなる選び方はしない
+- ショートは、最初の1〜2秒で見る人を引きつける。見せ場の候補（h）を先頭に置くか、一番引きのある一言の区間を先頭にする。h は先頭にだけ置ける
+- 候補にない内容を作らない。区間の中身は変えられない
+- お手本があれば、その構成と長さに寄せる（内容は真似しない）
+- notes: 何をしたかを、本人向けに短い日本語で2〜4個（例:「商品の紹介を冒頭に移しました」）。効果の断定（必ず伸びる等）はしない`;
+
+export function planUserText(input: {
+  platform: "short" | "long";
+  targetSec: number;
+  title: string | null;
+  memo: string | null;
+  reference: string | null;
+  segments: string;
+  hooks: string;
+}) {
+  return [
+    `形式: ${input.platform === "short" ? "縦型ショート" : "YouTube長尺（横）"}。目安の長さ: ${Math.round(input.targetSec)}秒前後`,
+    input.title ? `タイトル: ${input.title}` : "",
+    input.memo ? `メモ: ${input.memo}` : "",
+    input.reference ? `お手本の型:\n${input.reference}` : "",
+    `区間の候補（id [素材 開始〜終了 長さ] 話していること）:\n${input.segments}`,
+    input.hooks ? `見せ場の候補（冒頭用）:\n${input.hooks}` : "見せ場の候補: なし",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

@@ -125,7 +125,7 @@ async function handle(job: Job) {
       break;
     case "plan":
       if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
-      await succeed(job, await planProject(admin, job.project_id));
+      await succeed(job, await planProject(admin, job.project_id, HAS_GEMINI ? getGemini() : undefined));
       break;
     case "analyze_reference":
       if (!job.reference_id) throw new PermanentAssetError("processing_failed", "reference_id がありません");

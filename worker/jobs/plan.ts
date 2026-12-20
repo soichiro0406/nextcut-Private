@@ -2,13 +2,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Filler, Retake, Scene, TranscriptWord } from "../../src/lib/schemas/analysis";
 import { EditPlanSchema, validatePlanRules } from "../../src/lib/schemas/edit-plan";
 import { ReferenceCard, ReferenceStrength } from "../../src/lib/schemas/reference";
-import { buildRulePlan, type PlanAsset } from "../plan/rules";
+import type { GeminiLike } from "../ai/gateway";
+import { buildAiPlan } from "../plan/ai";
+import { buildRulePlan, type PlanAsset, type PlanInput, type PlanOutput } from "../plan/rules";
 
 /**
  * plan ジョブ（F03）: 分析結果から編集計画JSON（下書き）を作り、edit_plans に新しい版として保存する。
- * 今はAIを使わない0円版（worker/plan/rules.ts）。Claude 版は S3 の後半で追加し、失敗したらこちらを使う。
+ * Gemini のキーがあれば AI で構成（テイク選び・並べ替え・長さ）を決め（worker/plan/ai.ts）、
+ * キーがない・AIが失敗した・PLAN_MODE=rules のときは AI なしの版（worker/plan/rules.ts）で作る。
  */
-export async function planProject(admin: SupabaseClient, projectId: string) {
+export async function planProject(admin: SupabaseClient, projectId: string, gemini?: GeminiLike) {
   const [{ data: project }, { data: assets }, { data: transcripts }, { data: observations }, { data: analysis }, { data: last }] =
     await Promise.all([
       admin.from("projects").select("id, user_id, title, memo, platform, reference_style_id, reference_strength").eq("id", projectId).single(),
@@ -31,7 +34,7 @@ export async function planProject(admin: SupabaseClient, projectId: string) {
     .filter((a) => a.status === "ready")
     .map((a) => ({ id: a.id, kind: a.kind, duration: Number(a.duration ?? 0), width: a.width, height: a.height, rotation: a.rotation }));
 
-  const { plan, notes } = buildRulePlan({
+  const input: PlanInput = {
     platform: project.platform === "long" ? "long" : "short",
     assets: ready,
     transcripts: Object.fromEntries(
@@ -42,18 +45,41 @@ export async function planProject(admin: SupabaseClient, projectId: string) {
     reference,
     title: project.title,
     memo: project.memo,
-  });
+  };
 
-  // AIの出力と同じ検証を通す（ルールの不具合を早く見つけるため）
-  const parsed = EditPlanSchema.parse(plan);
-  const issues = validatePlanRules(parsed, Object.fromEntries(ready.map((a) => [a.id, a.duration])));
-  if (issues.length) throw new Error(`下書きが検証に通りませんでした: ${issues.slice(0, 3).map((i) => `${i.path} ${i.message}`).join(" / ")}`);
+  // AIの出力もルール版も、同じ検証を通す
+  const durations = Object.fromEntries(ready.map((a) => [a.id, a.duration]));
+  const check = (p: unknown) => {
+    const parsed = EditPlanSchema.parse(p);
+    const issues = validatePlanRules(parsed, durations);
+    if (issues.length) throw new Error(`下書きが検証に通りませんでした: ${issues.slice(0, 3).map((i) => `${i.path} ${i.message}`).join(" / ")}`);
+    return parsed;
+  };
+
+  let source: "ai" | "rules" = "rules";
+  let usage = { tokens: 0, costJpy: 0 };
+  let result: PlanOutput;
+  if (gemini && process.env.PLAN_MODE !== "rules") {
+    try {
+      const ai = await buildAiPlan(gemini, input);
+      check(ai.plan); // 壊れた計画なら下のルール版に切り替える
+      result = ai;
+      source = "ai";
+      usage = { tokens: ai.tokens, costJpy: ai.costJpy };
+    } catch (e) {
+      result = buildRulePlan(input);
+      result.notes.unshift(`AIでの構成づくりがうまくいかなかったため、自動の基本版で作りました（${e instanceof Error ? e.message.slice(0, 60) : "不明なエラー"}）`);
+    }
+  } else result = buildRulePlan(input);
+  const { plan, notes } = result;
+
+  const parsed = check(plan);
 
   const version = (last?.version ?? 0) + 1;
   const { error } = await admin
     .from("edit_plans")
-    .insert({ project_id: projectId, user_id: project.user_id, version, source: "rules", plan: { ...parsed, version }, notes });
+    .insert({ project_id: projectId, user_id: project.user_id, version, source, plan: { ...parsed, version }, notes });
   if (error) throw new Error(`下書きを保存できませんでした: ${error.message}`);
   await admin.from("projects").update({ current_plan_version: version }).eq("id", projectId);
-  return { version, clips: parsed.clips.length, captions: parsed.captions.length, duration: parsed.meta.target_sec ?? 0 };
+  return { version, source, clips: parsed.clips.length, captions: parsed.captions.length, duration: parsed.meta.target_sec ?? 0, ...usage };
 }
