@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Scene, TranscriptWord } from "@/lib/schemas/analysis";
 import { CAPTION_MAX_CHARS_PER_LINE, EditPlanSchema, planDuration, validatePlanRules } from "@/lib/schemas/edit-plan";
-import { buildRulePlan, captionChunks, focusX, type PlanAsset } from "../worker/plan/rules";
+import { buildRulePlan, captionChunks, focusX, snapToSpeech, speechIslands, speechSegments, TRIM, type PlanAsset } from "../worker/plan/rules";
 import { sampleCard } from "./fixtures";
 
 const w = (text: string, start: number, end: number): TranscriptWord => ({ text, start, end, conf: 0.95 });
@@ -156,5 +156,58 @@ describe("テロップの区切り", () => {
     expect(chunks[0]).toEqual({ text: "こんにちは", start: 0, end: 1 });
     expect(chunks.every((c) => [...c.text].length <= 16)).toBe(true);
     expect(chunks.map((c) => c.text).join("")).toBe("こんにちはあいうえおかきくけこさしすせそたちつてと");
+  });
+});
+
+describe("カットは実際の声の切れ目（無音）に置く", () => {
+  // 文字起こしの時刻はずれている（実際の声は 1.1〜3.2秒と 5.8〜7.6秒、間に「えー」4.2〜4.6秒）
+  const words = [w("今日は", 0.9, 1.5), w("紹介します。", 1.5, 2.8), w("えー", 4.1, 4.5), w("まずは", 6.2, 6.8), w("一色目から。", 6.8, 7.3)];
+  const silences = [
+    { start: 0, end: 1.1 },
+    { start: 3.2, end: 4.2 },
+    { start: 4.6, end: 5.8 },
+    { start: 7.6, end: 9 },
+  ];
+  const a = asset("a", 9);
+
+  it("無音の間が声のかたまり", () => {
+    expect(speechIslands(silences, 9)).toEqual([
+      { start: 1.1, end: 3.2 },
+      { start: 4.2, end: 4.6 },
+      { start: 5.8, end: 7.6 },
+    ]);
+  });
+
+  it("区間の端は文字起こしの時刻ではなく声の端＋余白。言いよどみだけのかたまりは消える", () => {
+    const segs = speechSegments(a, { words, fillers: [{ start: 4.1, end: 4.5, text: "えー" }], silences }, [], TRIM.normal);
+    expect(segs.map((s) => [s.in, s.out])).toEqual([
+      [0.88, 3.42],
+      [5.58, 7.82],
+    ]);
+    // 言葉の途中（2.8〜3.2秒の語尾）が欠けない
+    expect(segs[0].out).toBeGreaterThan(3.2);
+  });
+
+  it("短い間は切らずにつなげたままにする", () => {
+    const close = [{ start: 0, end: 1.1 }, { start: 3.2, end: 3.6 }, { start: 5.5, end: 9 }];
+    const ws = [w("今日は", 1.2, 2), w("紹介します", 3.7, 5.2)];
+    const segs = speechSegments(a, { words: ws, fillers: [], silences: close }, [], TRIM.normal);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].in).toBeCloseTo(0.88, 2);
+    expect(segs[0].out).toBeCloseTo(5.72, 2);
+  });
+
+  it("撮り直しの前のテイクが半分以上かかるかたまりは消す", () => {
+    const segs = speechSegments(a, { words, fillers: [], silences }, [{ start: 6, end: 7.5 }], TRIM.normal);
+    expect(segs.every((s) => s.out < 5.8)).toBe(true);
+  });
+
+  it("冒頭の見せ場は声のかたまりに合わせ、長すぎて途中で切れるなら使わない", () => {
+    const hook = { asset: "a", in: 1.5, out: 3.5, words: [], hook: true };
+    expect(snapToSpeech(hook, silences, 9, 0.22)).toMatchObject({ in: 0.88, out: 3.42 });
+    const long = [{ start: 0, end: 1 }, { start: 8.5, end: 9 }];
+    expect(snapToSpeech(hook, long, 9, 0.22)).toBeNull();
+    // 声がない場面（映像だけ）はそのまま
+    expect(snapToSpeech({ ...hook, in: 8.2, out: 9 }, [{ start: 7.6, end: 9 }], 9, 0.22)).toMatchObject({ in: 8.2, out: 9 });
   });
 });
