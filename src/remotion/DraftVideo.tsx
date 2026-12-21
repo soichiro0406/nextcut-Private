@@ -133,6 +133,18 @@ function enterStyle(type: Transition, p: number): CSSProperties {
   }
 }
 
+/**
+ * カットのつなぎ目で音がプツッと切れないよう、各カットの声の頭と終わりを短くフェードする（約0.08秒）。
+ * 映像はそのまま切り替わるので、見た目のテンポは変わらない。
+ */
+export function clipVolumeAt(frame: number, clipFrames: number, fps: number): number {
+  const fade = Math.max(1, Math.round(fps * 0.08));
+  if (clipFrames <= fade * 2) return 1;
+  const fromStart = frame / fade;
+  const toEnd = (clipFrames - 1 - frame) / fade;
+  return Math.max(0, Math.min(1, fromStart, toEnd));
+}
+
 function ClipView({ clip, src, fps }: { clip: EditPlan["clips"][number]; src: string | undefined; fps: number }) {
   const frame = useCurrentFrame();
   const tr = clip.transition_in;
@@ -152,6 +164,7 @@ function ClipView({ clip, src, fps }: { clip: EditPlan["clips"][number]; src: st
       <Html5Video
         src={src}
         trimBefore={Math.round(clip.in * fps)}
+        volume={(f) => clipVolumeAt(f, Math.round((clip.out - clip.in) * fps), fps)}
         style={{
           width: "100%",
           height: "100%",

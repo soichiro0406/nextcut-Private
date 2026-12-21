@@ -3,7 +3,7 @@ import { applyInstructionOps } from "../../src/lib/instruction-ops";
 import { diff, summarize } from "../../src/lib/json-patch";
 import { EditPlanSchema, validatePlanRules } from "../../src/lib/schemas/edit-plan";
 import { AiInstructionOutput } from "../../src/lib/schemas/instruction";
-import { generateJson, MODELS, type GeminiLike } from "../ai/gateway";
+import { AiBusyError, generateJson, MODELS, type GeminiLike } from "../ai/gateway";
 import { INSTRUCT_SYSTEM, instructUserText } from "../ai/prompts";
 import { describeOptions, describePlan } from "../plan/describe";
 
@@ -122,7 +122,11 @@ export async function processInstruction(admin: SupabaseClient, gemini: GeminiLi
     await finish({ ...usage, status: "applied", to_version: version, patch, message: out.cannot });
     return { status: "applied", version, ops: result.applied, costJpy: ai.costJpy, tokens: ai.tokens };
   } catch (e) {
-    await finish({ status: "failed", message: `うまく直せませんでした（${e instanceof Error ? e.message.slice(0, 80) : "不明なエラー"}）` });
+    const message =
+      e instanceof AiBusyError
+        ? "AIが混み合っていて、直せませんでした。1〜2分おいて、もう一度送ってください"
+        : `うまく直せませんでした（${e instanceof Error ? e.message.slice(0, 80) : "不明なエラー"}）`;
+    await finish({ status: "failed", message });
     return { failed: e instanceof Error ? e.message : String(e) };
   }
 }

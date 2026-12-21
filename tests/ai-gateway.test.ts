@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ObservationOutput } from "@/lib/schemas/analysis";
-import { AiOutputError, generateJson, type GeminiLike } from "../worker/ai/gateway";
+import { AiBusyError, AiOutputError, generateJson, isRetryableAiError, type GeminiLike } from "../worker/ai/gateway";
 import { costJpy } from "../worker/ai/pricing";
 
 function fakeGemini(outputs: string[]): GeminiLike & { calls: unknown[][] } {
@@ -51,5 +51,48 @@ describe("AIゲートウェイ", () => {
     expect(costJpy("gemini-3.1-flash-lite", { inputTokens: 1_000_000, audioInputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(77.5, 1);
     // 表にないモデルは高めに見積もる
     expect(costJpy("unknown", { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(232.5, 1);
+  });
+});
+
+describe("混み合っているときの再試行と切り替え", () => {
+  const busy = () => Object.assign(new Error('{"error":{"code":503,"message":"This model is currently experiencing high demand"}}'), { status: 503 });
+  function flaky(failures: number, onlyModel?: string): GeminiLike & { models: string[] } {
+    const models: string[] = [];
+    let left = failures;
+    return {
+      models,
+      async generate(req) {
+        models.push(req.model);
+        if ((!onlyModel || req.model === onlyModel) && left-- > 0) throw busy();
+        return { text: good, usage: { inputTokens: 10, outputTokens: 10 } };
+      },
+      async uploadFile() {
+        return { uri: "u", name: "n", mimeType: "video/mp4" };
+      },
+      async deleteFile() {},
+    };
+  }
+  const noWait = async () => {};
+
+  it("503 は待って同じモデルで試し直す", async () => {
+    const g = flaky(2);
+    const r = await generateJson(g, { model: "gemini-3.8-flash", system: "s", parts: [], schema: ObservationOutput, sleep: noWait });
+    expect(g.models).toEqual(["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"]);
+    expect(r.model).toBe("gemini-3.8-flash");
+  });
+
+  it("3回とも混んでいたら別のモデルに切り替え、使ったモデルを返す", async () => {
+    const g = flaky(99, "gemini-3.8-flash");
+    const r = await generateJson(g, { model: "gemini-3.8-flash", system: "s", parts: [], schema: ObservationOutput, sleep: noWait });
+    expect(g.models.slice(-1)).toEqual(["gemini-3.6-flash"]);
+    expect(r.model).toBe("gemini-3.6-flash");
+  });
+
+  it("全部のモデルが混んでいたら AiBusyError。混雑以外のエラーはすぐ返す", async () => {
+    await expect(generateJson(flaky(99), { model: "gemini-3.8-flash", system: "s", parts: [], schema: ObservationOutput, sleep: noWait })).rejects.toBeInstanceOf(AiBusyError);
+    const broken: GeminiLike = { ...flaky(0), async generate() { throw Object.assign(new Error("API key not valid"), { status: 400 }); } };
+    await expect(generateJson(broken, { model: "gemini-3.8-flash", system: "s", parts: [], schema: ObservationOutput, sleep: noWait })).rejects.toThrow(/API key/);
+    expect(isRetryableAiError(new Error("got status: 503 UNAVAILABLE"))).toBe(true);
+    expect(isRetryableAiError(new Error("invalid argument"))).toBe(false);
   });
 });
