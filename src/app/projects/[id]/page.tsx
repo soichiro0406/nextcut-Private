@@ -8,6 +8,7 @@ import { DraftEditor } from "./draft-editor";
 import { InstructionChat, type Instruction } from "./instruction-chat";
 import { ProjectStatusView } from "./project-status";
 import { ReferencePicker } from "./reference-picker";
+import { ReplanButton } from "./replan-button";
 
 export default async function ProjectPage({ params }: PageProps<"/projects/[id]">) {
   const { id } = await params;
@@ -64,6 +65,7 @@ export default async function ProjectPage({ params }: PageProps<"/projects/[id]"
           versions={(planRows ?? []).map((r) => ({ version: r.version, source: r.source, created_at: r.created_at }))}
         />
       )}
+      {plan && planRow && project.status === "draft_ready" && <ReplanButton projectId={project.id} />}
       {plan && planRow && (
         <InstructionChat
           projectId={project.id}
