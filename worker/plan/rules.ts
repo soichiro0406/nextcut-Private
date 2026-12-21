@@ -37,11 +37,15 @@ export type PlanOutput = { plan: EditPlan; notes: string[] };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** 無音をどこまで詰めるか（話し始め・終わりに残す余白と、つなげる間の長さ） */
+/**
+ * 無音をどこまで詰めるか（話し始め・終わりに残す余白と、つなげる間の長さ）。
+ * 文字起こしの時刻は少しずれるので、余白が短いと語頭・語尾が欠けて「切った感」が出る。
+ * 余白は多めに残し、息つぎ程度の短い間は切らずにつなげたままにする（2026-12-21 本人の指摘で調整）。
+ */
 export const TRIM = {
-  tight: { pad: 0.06, joinGap: 0.45 },
-  normal: { pad: 0.12, joinGap: 0.7 },
-  loose: { pad: 0.25, joinGap: 1.1 },
+  tight: { pad: 0.14, joinGap: 0.6 },
+  normal: { pad: 0.22, joinGap: 0.9 },
+  loose: { pad: 0.32, joinGap: 1.3 },
 } as const;
 
 export type Seg = { asset: string; in: number; out: number; words: TranscriptWord[]; hook?: boolean; label?: string };

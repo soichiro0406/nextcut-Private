@@ -49,7 +49,9 @@ export function chooseTransition(card: ReferenceCard | null, platform: "short" |
   if (/ズーム/.test(t)) return "zoom_in";
   if (/フラッシュ|白く|ホワイト/.test(t)) return "flash";
   if (/ブレ|ウィップ|素早/.test(t)) return "whip";
-  return platform === "short" ? "zoom_in" : "fade";
+  // 指定がなければ切り替え効果は入れない（つなぎ目を目立たせない。2026-12-21 本人の指摘）
+  void platform;
+  return "cut";
 }
 
 /** テロップの中の、強調すると効く語（数字＋単位、カタカナの語） */
@@ -107,7 +109,8 @@ export function addExpressions(plan: EditPlan, ctx: ExpressionContext): { plan: 
   // 寄り: 同じ素材が続く「ジャンプカット」に交互に寄りを入れて、つなぎ目を自然に見せる
   const freq = card?.visuals.zoom_frequency ?? (platform === "short" ? "mid" : "low");
   const every = { none: 0, low: 4, mid: 2, high: 1 }[freq];
-  const zoomTo = freq === "high" ? 1.18 : 1.12;
+  // 寄りは控えめに（大きく寄るとつなぎ目が目立つ）
+  const zoomTo = freq === "high" ? 1.14 : 1.08;
   const effects: EditPlan["effects"] = [];
   let t = 0;
   let jump = 0;
@@ -128,7 +131,7 @@ export function addExpressions(plan: EditPlan, ctx: ExpressionContext): { plan: 
       }
     } else if (prev) {
       // 素材が変わるところ・冒頭の見せ場の後は、切り替えを入れる（多用しない: 5秒に1回まで）
-      const type: Transition = prev.id === ctx.hookClipId && platform === "short" ? "flash" : transition;
+      const type: Transition = transition;
       if (type !== "cut" && t - lastTransitionAt >= 5 && dur >= 0.6) {
         c.transition_in = { type, dur: r2(Math.min(0.35, dur / 2)) };
         lastTransitionAt = t;
@@ -165,7 +168,10 @@ export function addExpressions(plan: EditPlan, ctx: ExpressionContext): { plan: 
     }
     if (at < total - 1) overlays.push({ id: "o-product", type: "product", start: r2(at), end: r2(Math.min(total, at + 3)), text: product });
   }
-  if (total >= 6) overlays.push({ id: "o-cta", type: "cta", start: r2(total - 2.5), end: total, text: ctaText(card, platform) });
+  // 最後の呼びかけ（フォローしてね等）は、お手本が呼びかけで終わるときだけ入れる（2026-12-21 本人「いらない」）
+  if (total >= 6 && card && /フォロー|登録|保存|コメント|いいね/.test(card.ending)) {
+    overlays.push({ id: "o-cta", type: "cta", start: r2(total - 2.5), end: total, text: ctaText(card, platform) });
+  }
   plan.overlays = overlays;
 
   // BGM と効果音（効果音は多用しない: 量はお手本に合わせ、標準はショート「少し」・長尺「なし」）

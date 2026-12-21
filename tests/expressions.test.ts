@@ -43,7 +43,7 @@ const ctx = (extra: Partial<Parameters<typeof addExpressions>[1]> = {}) => ({
 });
 
 describe("表現パック（AIなし）", () => {
-  it("検証に通り、ジャンプカットに交互に寄り、素材の切り替わりに効果を入れる", () => {
+  it("検証に通り、ジャンプカットに交互に控えめに寄り、指定がなければ切り替え効果は入れない", () => {
     const { plan, notes } = addExpressions(basePlan(), ctx());
     expect(EditPlanSchema.safeParse(plan).success).toBe(true);
     expect(validatePlanRules(plan)).toEqual([]);
@@ -52,20 +52,22 @@ describe("表現パック（AIなし）", () => {
     // ショートの標準は「2回に1回」: c3（1回目のジャンプ）は寄らず、c4（2回目）で寄る
     const zooms = plan.effects.filter((e) => e.type === "zoom");
     expect(zooms.map((z) => z.at)).toEqual([6]);
-    // 見せ場の後はフラッシュ、素材が変わる c6 には切り替え
-    expect(plan.clips[1].transition_in?.type).toBe("flash");
-    expect(plan.clips[5].transition_in?.type).toBe("zoom_in");
+    expect(zooms[0].to).toBe(1.08);
+    // つなぎ目を目立たせない（2026-12-21 本人の指摘）: 見せ場の後も素材の切り替わりも、効果なし
+    expect(plan.clips.every((c) => !c.transition_in)).toBe(true);
+    // お手本がフラッシュなら入れる
+    const flashy = addExpressions(basePlan(), ctx({ card: { ...sampleCard, visuals: { ...sampleCard.visuals, transitions: "白くフラッシュ" } } }));
+    expect(flashy.plan.clips.some((c) => c.transition_in?.type === "flash")).toBe(true);
     expect(notes.join()).toContain("寄り");
   });
 
-  it("暗い素材を明るくし、画面要素（タイトル・進行バー・商品名・呼びかけ）を入れる", () => {
+  it("暗い素材を明るくし、画面要素（タイトル・進行バー・商品名）を入れる。呼びかけは入れない", () => {
     const { plan } = addExpressions(basePlan(), ctx());
     expect(plan.clips.filter((c) => c.asset === "a").every((c) => c.brightness === 1.15)).toBe(true);
     const types = plan.overlays.map((o) => o.type);
-    expect(types).toEqual(["title", "progress", "product", "cta"]);
+    expect(types).toEqual(["title", "progress", "product"]); // 「フォローしてね」は本人の指摘で標準では入れない
     const product = plan.overlays.find((o) => o.type === "product")!;
     expect(product).toMatchObject({ start: 10, text: "ルージュベルベット" });
-    expect(plan.overlays.at(-1)).toMatchObject({ type: "cta", end: 13, text: "フォローしてね" });
   });
 
   it("テロップの強調語は数字＋単位・カタカナ", () => {
@@ -88,12 +90,12 @@ describe("表現パック（AIなし）", () => {
     expect(plan.overlays.at(-1)?.text).toBe("保存してね");
   });
 
-  it("長尺は進行バーなし・フェード・テロップはシンプル", () => {
+  it("長尺は進行バーなし・切り替え効果なし・テロップはシンプル", () => {
     const { plan } = addExpressions(basePlan(), ctx({ platform: "long", hookClipId: null }));
     expect(plan.overlays.map((o) => o.type)).not.toContain("progress");
     expect(plan.look.caption_template).toBe("simple");
-    expect(chooseTransition(null, "long")).toBe("fade");
-    expect(plan.overlays.at(-1)?.text).toBe("チャンネル登録してね");
+    expect(chooseTransition(null, "long")).toBe("cut");
+    expect(plan.overlays.map((o) => o.type)).not.toContain("cta");
   });
 
   it("テンプレートの選び方", () => {
@@ -125,8 +127,7 @@ describe("表現パック（AIなし）", () => {
     expect(plan.audio.bgm).toBe("light_pop");
     expect(plan.audio.bgm_gain).toBe(-22);
     const names = plan.audio.sfx.map((x) => x.name);
-    expect(names).toContain("sparkle"); // 見せ場の後のフラッシュ
-    expect(names.at(-1)).toBe("ding"); // 最後の呼びかけ
+    expect(names).not.toContain("ding"); // 呼びかけがないので鳴らさない
     const nonDing = plan.audio.sfx.filter((x) => x.name !== "ding").map((x) => x.at);
     nonDing.forEach((at, i) => i > 0 && expect(at - nonDing[i - 1]).toBeGreaterThanOrEqual(5));
     expect(validatePlanRules(plan)).toEqual([]);

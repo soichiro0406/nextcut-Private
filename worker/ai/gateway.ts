@@ -26,6 +26,52 @@ export interface GeminiLike {
 
 export class AiOutputError extends Error {}
 
+/** AIが混み合っている・一時的に落ちているときのエラー（待てば通ることが多い） */
+export function isRetryableAiError(e: unknown): boolean {
+  const status = (e as { status?: number })?.status;
+  if (status && [429, 500, 502, 503, 504].includes(status)) return true;
+  const msg = e instanceof Error ? e.message : String(e);
+  return /\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|try again later/i.test(msg);
+}
+
+/** 混み合っているときに順に試すモデル（同じくらいの性能で、別の枠のもの）。GEMINI_FALLBACK_<MODEL> で上書きできる */
+const FALLBACK_MODELS: Record<string, string[]> = {
+  "gemini-3.8-flash": ["gemini-3.6-flash", "gemini-3.5-flash-lite"],
+  "gemini-3.6-flash": ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+  "gemini-3.5-flash-lite": ["gemini-3.1-flash-lite", "gemini-3.6-flash"],
+};
+export function fallbackModels(model: string): string[] {
+  const env = process.env[`GEMINI_FALLBACK_${model.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`];
+  if (env !== undefined) return env.split(",").map((m) => m.trim()).filter(Boolean);
+  return FALLBACK_MODELS[model] ?? [];
+}
+
+/** 混み合っていたら少し待って2回まで試し直し、それでもだめなら別のモデルに切り替える */
+async function generateWithFallback(
+  client: GeminiLike,
+  req: { model: string; system: string; parts: Part[]; jsonSchema: unknown },
+  sleep: (ms: number) => Promise<void>,
+): Promise<{ text: string; usage: Usage; model: string }> {
+  const models = [req.model, ...fallbackModels(req.model)];
+  const waits = [2000, 6000];
+  let last: unknown;
+  for (const model of models) {
+    for (let i = 0; i <= waits.length; i++) {
+      try {
+        const r = await client.generate({ ...req, model });
+        return { ...r, model };
+      } catch (e) {
+        if (!isRetryableAiError(e)) throw e;
+        last = e;
+        if (i < waits.length) await sleep(waits[i]);
+      }
+    }
+  }
+  throw new AiBusyError(`AIが混み合っていて、応答がありませんでした（${last instanceof Error ? last.message.slice(0, 80) : ""}）`);
+}
+
+export class AiBusyError extends Error {}
+
 export function createGemini(apiKey = process.env.GEMINI_API_KEY): GeminiLike {
   if (!apiKey) throw new Error("GEMINI_API_KEY が設定されていません。docs/SETUP.md の「Gemini のキー」を参照してください。");
   const ai = new GoogleGenAI({ apiKey });
@@ -66,25 +112,29 @@ export function createGemini(apiKey = process.env.GEMINI_API_KEY): GeminiLike {
 /** Gemini に JSON を書かせ、Zod の型で検証して返す */
 export async function generateJson<S extends z.ZodType>(
   client: GeminiLike,
-  opts: { model: string; system: string; parts: Part[]; schema: S; maxRepairs?: number },
+  opts: { model: string; system: string; parts: Part[]; schema: S; maxRepairs?: number; sleep?: (ms: number) => Promise<void> },
 ): Promise<AiResult<z.infer<S>>> {
   const jsonSchema = z.toJSONSchema(opts.schema, { io: "input", unrepresentable: "any" });
   let tokens = 0;
   let cost = 0;
   let parts = opts.parts;
   const maxRepairs = opts.maxRepairs ?? 2;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let model = opts.model;
 
   for (let attempt = 0; attempt <= maxRepairs; attempt++) {
-    const { text, usage } = await client.generate({ model: opts.model, system: opts.system, parts, jsonSchema });
+    const r = await generateWithFallback(client, { model, system: opts.system, parts, jsonSchema }, sleep);
+    const { text, usage } = r;
+    model = r.model; // 切り替えたモデルで続ける
     tokens += usage.inputTokens + usage.outputTokens;
-    cost += costJpy(opts.model, usage);
+    cost += costJpy(model, usage);
 
     let raw: unknown;
     let problem: string;
     try {
       raw = JSON.parse(text);
       const parsed = opts.schema.safeParse(raw);
-      if (parsed.success) return { data: parsed.data, model: opts.model, tokens, costJpy: Math.round(cost * 100) / 100 };
+      if (parsed.success) return { data: parsed.data, model, tokens, costJpy: Math.round(cost * 100) / 100 };
       problem = parsed.error.issues.slice(0, 10).map((i) => `${i.path.join(".")}: ${i.message}`).join("\n");
     } catch {
       problem = "JSONとして読めませんでした";
