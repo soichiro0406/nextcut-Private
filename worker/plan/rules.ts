@@ -1,11 +1,11 @@
 /**
  * AIを使わずに、S2の分析結果から編集計画JSON（下書き）を作る（F03 の0円版）。
  * - 言いよどみ・撮り直しの前のテイク・無音を除いて、話している区間をつなぐ
- * - 素材の並び順（アップロード順）で並べる。話の流れでの並べ替えは、AI版（Claude）で行う
+ * - 素材の並び順（アップロード順）で並べる。話の流れでの並べ替え・テイク選びは AI 版（worker/plan/ai.ts）で行う
  * - ショートは、見せ場の場面を冒頭に2秒ほど置く
  * - 文字起こしからテロップを作る（1行16字まで）
  * - お手本カード（F16）があれば、無音の詰め具合とテロップの量を寄せる
- * Claude の編集計画が使えるようになったら、これは「AIが失敗したときの予備」と「比較の基準」になる。
+ * AI 版が失敗したときの予備と、比較の基準を兼ねる。組み立て（assemblePlan）は AI 版と共通。
  */
 import type { Filler, Retake, Scene, TimeRange, TranscriptWord } from "../../src/lib/schemas/analysis";
 import { CAPTION_MAX_CHARS_PER_LINE, captionMaxChars, type EditPlan } from "../../src/lib/schemas/edit-plan";
@@ -44,7 +44,7 @@ export const TRIM = {
   loose: { pad: 0.25, joinGap: 1.1 },
 } as const;
 
-type Seg = { asset: string; in: number; out: number; words: TranscriptWord[]; hook?: boolean };
+export type Seg = { asset: string; in: number; out: number; words: TranscriptWord[]; hook?: boolean; label?: string };
 
 function isLandscape(a: PlanAsset): boolean {
   if (!a.width || !a.height) return false;
@@ -123,7 +123,20 @@ export function captionChunks(words: { text: string; start: number; end: number 
   return out.filter((c) => c.text.length > 0);
 }
 
-export function buildRulePlan(input: PlanInput): PlanOutput {
+/** 下書きの材料: 素材をまたいだ「話している区間」の候補と、組み立てに使う設定 */
+export type PlanContext = {
+  input: PlanInput;
+  notes: string[];
+  ref: ReferenceCard | null;
+  density: "full" | "key_points" | "minimal";
+  captionPos: "top" | "center" | "bottom";
+  vertical: boolean;
+  canvas: EditPlan["canvas"];
+  videos: PlanAsset[];
+  segs: Seg[];
+};
+
+export function preparePlan(input: PlanInput): PlanContext {
   const notes: string[] = [];
   const ref = input.reference && input.reference.strength !== "self" ? input.reference.card : null;
   const trim = TRIM[ref?.pacing.silence_trim ?? "normal"];
@@ -156,20 +169,37 @@ export function buildRulePlan(input: PlanInput): PlanOutput {
   }
   segs = segs.filter((s) => s.out - s.in >= 0.2);
   if (fillerCount) notes.push(`言いよどみ（えー・あの 等）を${fillerCount}か所カットしました`);
+  return { input, notes, ref, density, captionPos, vertical, canvas, videos, segs };
+}
 
-  // ショートは、最も強い見せ場を冒頭に（2秒前後）
-  if (vertical) {
-    const best = videos
-      .flatMap((a) => (input.scenes[a.id] ?? []).filter((s) => s.highlight).map((s) => ({ a, s })))
-      .sort((x, y) => y.s.showcase - x.s.showcase)[0];
-    if (best && segs.length) {
-      const len = Math.min(ref?.hook.seconds ? Math.max(1.2, Math.min(ref.hook.seconds, 3)) : 2, best.s.end - best.s.start);
-      if (len >= 0.8) {
-        segs.unshift({ asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [], hook: true });
-        notes.push(`見せ場「${best.s.description.slice(0, 20)}」を冒頭に置きました`);
-      }
+/** ショートは、最も強い見せ場を冒頭に（2秒前後）置いた区間を返す */
+export function hookSegment(ctx: PlanContext): Seg | null {
+  const { input, videos, ref } = ctx;
+  const best = videos
+    .flatMap((a) => (input.scenes[a.id] ?? []).filter((s) => s.highlight).map((s) => ({ a, s })))
+    .sort((x, y) => y.s.showcase - x.s.showcase)[0];
+  if (!best) return null;
+  const len = Math.min(ref?.hook.seconds ? Math.max(1.2, Math.min(ref.hook.seconds, 3)) : 2, best.s.end - best.s.start);
+  if (len < 0.8) return null;
+  return { asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [], hook: true, label: best.s.description.slice(0, 20) };
+}
+
+export function buildRulePlan(input: PlanInput): PlanOutput {
+  const ctx = preparePlan(input);
+  const segs = [...ctx.segs];
+  if (ctx.vertical && segs.length) {
+    const h = hookSegment(ctx);
+    if (h) {
+      segs.unshift(h);
+      ctx.notes.push(`見せ場「${h.label}」を冒頭に置きました`);
     }
   }
+  return assemblePlan(ctx, segs);
+}
+
+/** 並べた区間から、クリップ・テロップ・表現を入れた編集計画JSONを組み立てる（ルール版・AI版で共通） */
+export function assemblePlan(ctx: PlanContext, segs: Seg[]): PlanOutput {
+  const { input, notes, ref, density, captionPos, vertical, canvas, videos } = ctx;
 
   if (!segs.length) throw new Error("下書きに使える区間が見つかりませんでした");
 

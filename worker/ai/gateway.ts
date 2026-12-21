@@ -11,6 +11,8 @@ import { costJpy, type Usage } from "./pricing";
 export const MODELS = {
   transcribe: () => process.env.GEMINI_MODEL_TRANSCRIBE ?? "gemini-3.5-flash-lite",
   observe: () => process.env.GEMINI_MODEL_OBSERVE ?? "gemini-3.8-flash",
+  /** 下書きの組み立て（話の流れ・テイク選び）。Claude に切り替えるときもここを変える */
+  plan: () => process.env.GEMINI_MODEL_PLAN ?? "gemini-3.8-flash",
 };
 
 export type AiResult<T> = { data: T; model: string; tokens: number; costJpy: number };

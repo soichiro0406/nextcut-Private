@@ -12,10 +12,12 @@ import { analyze } from "./jobs/analyze";
 import { analyzeProject } from "./jobs/analyze-project";
 import { analyzeReference, referenceFailureMessage } from "./jobs/analyze-reference";
 import { planProject } from "./jobs/plan";
+import { processInstruction } from "./jobs/instruct";
 import { probeAsset } from "./jobs/probe-asset";
 import { transcribe } from "./jobs/transcribe";
 import { advancePipeline } from "./pipeline";
 import { PermanentAssetError } from "./probe";
+import { normalizeSupabaseUrl } from "../src/lib/env";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
@@ -26,13 +28,13 @@ if (!url || !key) {
   process.exit(1);
 }
 
-const admin: SupabaseClient = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+const admin: SupabaseClient = createClient(normalizeSupabaseUrl(url), key, { auth: { persistSession: false, autoRefreshToken: false } });
 const WORKER_ID = `${hostname()}-${process.pid}`;
 /** Gemini のキーがない間は、検査（probe_asset）だけを行う。キーを入れると文字起こし・観察も動く */
 const HAS_GEMINI = Boolean(process.env.GEMINI_API_KEY);
 /** plan（AIなしの下書き）はキーがなくても動く */
 const JOB_TYPES = HAS_GEMINI
-  ? ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "analyze_reference"]
+  ? ["probe_asset", "transcribe", "analyze", "analyze_project", "plan", "analyze_reference", "instruct"]
   : ["probe_asset", "analyze_project", "plan"];
 let gemini: GeminiLike | null = null;
 const getGemini = () => (gemini ??= createGemini());
@@ -124,7 +126,11 @@ async function handle(job: Job) {
       break;
     case "plan":
       if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
-      await succeed(job, await planProject(admin, job.project_id));
+      await succeed(job, await planProject(admin, job.project_id, HAS_GEMINI ? getGemini() : undefined));
+      break;
+    case "instruct":
+      if (!job.project_id) throw new PermanentAssetError("processing_failed", "project_id がありません");
+      await succeed(job, await processInstruction(admin, getGemini(), job.project_id));
       break;
     case "analyze_reference":
       if (!job.reference_id) throw new PermanentAssetError("processing_failed", "reference_id がありません");

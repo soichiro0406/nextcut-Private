@@ -9,9 +9,29 @@ function required(name: string, value: string | undefined): string {
   return value;
 }
 
+/**
+ * Supabase の URL を「https://<ref>.supabase.co」の形にそろえる。
+ * 設定画面からコピーしたときに付きがちな末尾の /rest/v1/ やスラッシュ、
+ * ダッシュボードの URL（supabase.com/dashboard/project/<ref>）も受け付ける。
+ */
+export function normalizeSupabaseUrl(raw: string): string {
+  const text = raw.trim().replace(/^["']|["']$/g, "");
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    throw new Error(
+      `Supabase の URL の形が正しくありません（${text.slice(0, 40)}）。https://英数字.supabase.co の形で設定してください。`,
+    );
+  }
+  const dashboard = u.hostname.endsWith("supabase.com") && u.pathname.match(/\/project\/([a-z0-9]+)/);
+  if (dashboard) return `https://${dashboard[1]}.supabase.co`;
+  return u.origin;
+}
+
 // NEXT_PUBLIC_ の値はブラウザに埋め込まれるため、process.env.XXX と直接書く必要がある
 export const publicEnv = {
-  supabaseUrl: () => required("NEXT_PUBLIC_SUPABASE_URL", process.env.NEXT_PUBLIC_SUPABASE_URL),
+  supabaseUrl: () => normalizeSupabaseUrl(required("NEXT_PUBLIC_SUPABASE_URL", process.env.NEXT_PUBLIC_SUPABASE_URL)),
   supabasePublishableKey: () =>
     required("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY),
 };

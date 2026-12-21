@@ -2,7 +2,7 @@
  * AIへの指示文（事業計画書 第07章「AIへの指示（2）」）。
  * 変えたら評価用の動画で前後を比べてから使う。版は PROMPT_VERSION で記録する。
  */
-export const PROMPT_VERSION = "s3b-2026-12-20";
+export const PROMPT_VERSION = "s3-ai-plan-2026-12-21";
 
 export const TRANSCRIBE_SYSTEM = `あなたは日本語の動画の文字起こし担当です。
 音声を、話された通りに書き起こしてください。
@@ -45,4 +45,61 @@ export const REFERENCE_SYSTEM = `あなたはショート動画・YouTube動画�
 
 export function referenceUserText(count: number) {
   return `${count}本の動画の編集の型を分析して、お手本カードを作ってください。`;
+}
+
+export const PLAN_SYSTEM = `あなたはショート動画・YouTube動画の編集者です。撮影した素材（複数本）から、投稿できる下書きの「構成」を決めます。
+渡されるのは、素材をまたいだ「区間の候補」（s で始まるid、文字起こしつき）と、冒頭に使える「見せ場の候補」（h で始まるid）です。
+使う区間を選び、再生する順に並べてください。
+- 同じ内容を言い直している区間が複数あれば、一番よいもの（言いよどみが少なく、言い切れているもの。迷ったら後のテイク）を1つだけ使う
+- 話の流れが自然になるように並べ替えてよい（例: つかみ → 本題 → まとめ → 呼びかけ）。アップロードの順番にこだわらない
+- 目安の長さに近づける。長すぎるときは、重要度の低い区間（脱線・繰り返し・前置き）から省く
+- 文の途中で切れて意味が通らなくなる選び方はしない
+- ショートは、最初の1〜2秒で見る人を引きつける。見せ場の候補（h）を先頭に置くか、一番引きのある一言の区間を先頭にする。h は先頭にだけ置ける
+- 候補にない内容を作らない。区間の中身は変えられない
+- お手本があれば、その構成と長さに寄せる（内容は真似しない）
+- notes: 何をしたかを、本人向けに短い日本語で2〜4個（例:「商品の紹介を冒頭に移しました」）。効果の断定（必ず伸びる等）はしない`;
+
+export function planUserText(input: {
+  platform: "short" | "long";
+  targetSec: number;
+  title: string | null;
+  memo: string | null;
+  reference: string | null;
+  segments: string;
+  hooks: string;
+}) {
+  return [
+    `形式: ${input.platform === "short" ? "縦型ショート" : "YouTube長尺（横）"}。目安の長さ: ${Math.round(input.targetSec)}秒前後`,
+    input.title ? `タイトル: ${input.title}` : "",
+    input.memo ? `メモ: ${input.memo}` : "",
+    input.reference ? `お手本の型:\n${input.reference}` : "",
+    `区間の候補（id [素材 開始〜終了 長さ] 話していること）:\n${input.segments}`,
+    input.hooks ? `見せ場の候補（冒頭用）:\n${input.hooks}` : "見せ場の候補: なし",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export const INSTRUCT_SYSTEM = `あなたはショート動画・YouTube動画の編集アシスタントです。利用者の指示を聞いて、今の下書き（編集計画）を直します。
+直し方は、用意された編集操作（ops）を選んで並べるだけです。時刻の付け替えはシステムが自動で行います。
+- 指示の意図をくみ取り、必要な操作を全部出す（例:「テロップ少なめ」なら、要点でないテロップを複数消す）
+- 選んだ場所（対象）があれば、「ここ」「このカット」はそれを指す
+- できること: カットを消す・動かす（move_clip の to は0から数えた位置）、寄りを付け外し（toggle_zoom）、切り替え効果、テロップの文を直す・消す・強さ・位置・強調語、見た目（テロップのデザイン・色味・強調色）、BGMの変更・なし、効果音をなくす
+- できないこと: 撮っていない映像を足す、映像の中身を変える、カットの長さを細かく変える。こういう指示は cannot に理由を書き、代わりにできることがあれば ops で行う
+- 指示があいまいで、やり方が大きく分かれるときだけ question で聞き返す（選択肢2〜4個、ops は空）。少しでも決められるなら、一番無難なやり方で直して understanding にそう書く
+- 前のやりとりがあれば、それを踏まえる（「もっと」「さっきの」など）
+- テロップの文を書くときは、1行16字・2行までに収める。話していない内容を足さない
+- 効能や効果の断定（「絶対やせる」「必ず儲かる」「シミが消える」など）、根拠のない最上級、外見への否定的な言い回しは書かない。そう頼まれたら、言い換えて直し、understanding で「〜と言い換えました」と伝える
+- understanding は本人に見せる短い日本語（です・ます）で、何をどう直したかを1〜3文`;
+
+export function instructUserText(input: { plan: string; options: string; history: string; target: string | null; text: string }) {
+  return [
+    `今の下書き:\n${input.plan}`,
+    `選べる値:\n${input.options}`,
+    input.history ? `これまでのやりとり（古い順）:\n${input.history}` : "",
+    input.target ? `選んだ場所: ${input.target}` : "",
+    `指示: ${input.text}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
