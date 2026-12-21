@@ -19,7 +19,7 @@ export type AiResult<T> = { data: T; model: string; tokens: number; costJpy: num
 
 /** テストで差し替えられるよう、Gemini への呼び出しを最小限の形にする */
 export interface GeminiLike {
-  generate(req: { model: string; system: string; parts: Part[]; jsonSchema: unknown }): Promise<{ text: string; usage: Usage }>;
+  generate(req: { model: string; system: string; parts: Part[]; jsonSchema?: unknown; timeoutMs?: number }): Promise<{ text: string; usage: Usage }>;
   uploadFile(path: string, mimeType: string): Promise<{ uri: string; name: string; mimeType: string }>;
   deleteFile(name: string): Promise<void>;
 }
@@ -31,8 +31,41 @@ export function isRetryableAiError(e: unknown): boolean {
   const status = (e as { status?: number })?.status;
   if (status && [429, 500, 502, 503, 504].includes(status)) return true;
   const msg = e instanceof Error ? e.message : String(e);
-  return /\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|try again later/i.test(msg);
+  if (e instanceof AiTimeoutError) return true;
+  return /\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|overloaded|high demand|try again later|fetch failed|ECONNRESET|ETIMEDOUT/i.test(msg);
 }
+
+/** AIの応答が決まった時間内に返ってこなかった（混雑で止まったままになるのを防ぐ） */
+export class AiTimeoutError extends Error {}
+
+/** 1回の呼び出しを待つ上限。文字だけなら90秒、音声・動画を渡すときは10分（GEMINI_TIMEOUT_SEC で上書き） */
+export function defaultTimeoutMs(parts: Part[]): number {
+  const env = Number(process.env.GEMINI_TIMEOUT_SEC);
+  if (env > 0) return env * 1000;
+  return parts.some((p) => "inlineData" in p || "fileData" in p) ? 600_000 : 90_000;
+}
+
+/**
+ * Gemini に渡す応答の形（JSON Schema）を軽くする。
+ * 件数・長さ・数値の上下限が多いと Gemini が「状態が多すぎる」と400で断るため、それらは外し、
+ * 細かい条件は受け取ったあとの Zod の検証（合わなければ作り直し）で守る。
+ */
+const HEAVY_KEYS = new Set(["maxItems", "minItems", "maxLength", "minLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern", "format", "$schema"]);
+export function simplifySchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(simplifySchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema)) if (!HEAVY_KEYS.has(k)) out[k] = simplifySchema(v);
+  return out;
+}
+
+/** 応答の形が複雑すぎると断られたとき（形を渡さずに頼み直せば通る） */
+export function isSchemaTooComplex(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /schema/i.test(msg) && /(constraint|too many states|too complex|nesting)/i.test(msg);
+}
+
+const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 
 /** 混み合っているときに順に試すモデル（同じくらいの性能で、別の枠のもの）。GEMINI_FALLBACK_<MODEL> で上書きできる */
 const FALLBACK_MODELS: Record<string, string[]> = {
@@ -49,7 +82,7 @@ export function fallbackModels(model: string): string[] {
 /** 混み合っていたら少し待って2回まで試し直し、それでもだめなら別のモデルに切り替える */
 async function generateWithFallback(
   client: GeminiLike,
-  req: { model: string; system: string; parts: Part[]; jsonSchema: unknown },
+  req: { model: string; system: string; parts: Part[]; jsonSchema?: unknown; timeoutMs?: number },
   sleep: (ms: number) => Promise<void>,
 ): Promise<{ text: string; usage: Usage; model: string }> {
   const models = [req.model, ...fallbackModels(req.model)];
@@ -61,9 +94,29 @@ async function generateWithFallback(
         const r = await client.generate({ ...req, model });
         return { ...r, model };
       } catch (e) {
+        if (isSchemaTooComplex(e) && req.jsonSchema !== undefined) {
+          // 形を渡さずに同じモデルで頼み直す（出力は Zod で検証し、合わなければ作り直させる）
+          log(`  AI(${model})が応答の形を受け付けなかったため、形の指定なしで頼み直します`);
+          req = {
+            ...req,
+            jsonSchema: undefined,
+            parts: [...req.parts, { text: `出力は次の JSON Schema に合う JSON だけにしてください。\n${JSON.stringify(req.jsonSchema)}` }],
+          };
+          i--;
+          continue;
+        }
         if (!isRetryableAiError(e)) throw e;
         last = e;
-        if (i < waits.length) await sleep(waits[i]);
+        // 時間切れは同じモデルで待っても返ってこないことが多いので、すぐ次のモデルへ
+        if (e instanceof AiTimeoutError) {
+          log(`  AI(${model})の応答が遅いため、別のモデルに切り替えます`);
+          break;
+        }
+        const why = e instanceof Error ? e.message.slice(0, 60) : String(e).slice(0, 60);
+        if (i < waits.length) {
+          log(`  AI(${model})が混雑中。${waits[i] / 1000}秒後にやり直します（${why}）`);
+          await sleep(waits[i]);
+        } else log(`  AI(${model})は応答なし。別のモデルに切り替えます`);
       }
     }
   }
@@ -76,12 +129,26 @@ export function createGemini(apiKey = process.env.GEMINI_API_KEY): GeminiLike {
   if (!apiKey) throw new Error("GEMINI_API_KEY が設定されていません。docs/SETUP.md の「Gemini のキー」を参照してください。");
   const ai = new GoogleGenAI({ apiKey });
   return {
-    async generate({ model, system, parts, jsonSchema }) {
-      const res = await ai.models.generateContent({
-        model,
-        contents: [{ role: "user", parts }],
-        config: { systemInstruction: system, responseMimeType: "application/json", responseJsonSchema: jsonSchema, temperature: 0.2 },
-      });
+    async generate({ model, system, parts, jsonSchema, timeoutMs }) {
+      const ms = timeoutMs ?? defaultTimeoutMs(parts);
+      let res;
+      try {
+        res = await ai.models.generateContent({
+          model,
+          contents: [{ role: "user", parts }],
+          config: {
+            systemInstruction: system,
+            responseMimeType: "application/json",
+            ...(jsonSchema !== undefined && { responseJsonSchema: jsonSchema }),
+            temperature: 0.2,
+            abortSignal: AbortSignal.timeout(ms),
+          },
+        });
+      } catch (e) {
+        const name = (e as { name?: string })?.name;
+        if (name === "AbortError" || name === "TimeoutError") throw new AiTimeoutError(`AIの応答が${Math.round(ms / 1000)}秒たっても返ってきませんでした`);
+        throw e;
+      }
       const m = res.usageMetadata;
       const audio = m?.promptTokensDetails?.filter((d) => String(d.modality) === "AUDIO").reduce((s, d) => s + (d.tokenCount ?? 0), 0) ?? 0;
       return {
@@ -114,7 +181,7 @@ export async function generateJson<S extends z.ZodType>(
   client: GeminiLike,
   opts: { model: string; system: string; parts: Part[]; schema: S; maxRepairs?: number; sleep?: (ms: number) => Promise<void> },
 ): Promise<AiResult<z.infer<S>>> {
-  const jsonSchema = z.toJSONSchema(opts.schema, { io: "input", unrepresentable: "any" });
+  const jsonSchema = simplifySchema(z.toJSONSchema(opts.schema, { io: "input", unrepresentable: "any" }));
   let tokens = 0;
   let cost = 0;
   let parts = opts.parts;

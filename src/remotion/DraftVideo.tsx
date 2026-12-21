@@ -34,7 +34,8 @@ export function DraftVideo({ plan, sources }: DraftVideoProps) {
         <AbsoluteFill style={{ filter: COLOR_FILTERS[look.color] }}>
           <Series>
             {plan.clips.map((c) => (
-              <Series.Sequence key={c.id} durationInFrames={toFrames(c.out - c.in, fps)}>
+              // 次のカットの動画を1秒前から読み込んでおく（つなぎ目で一瞬止まる・黒くなるのを防ぐ）
+              <Series.Sequence key={c.id} durationInFrames={toFrames(c.out - c.in, fps)} premountFor={fps}>
                 <ClipView clip={c} src={sources[c.asset]} fps={fps} />
               </Series.Sequence>
             ))}

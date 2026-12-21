@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Filler, Retake, Scene, TranscriptWord } from "../../src/lib/schemas/analysis";
+import type { Filler, Retake, Scene, TimeRange, TranscriptWord } from "../../src/lib/schemas/analysis";
 import { EditPlanSchema, validatePlanRules } from "../../src/lib/schemas/edit-plan";
 import { ReferenceCard, ReferenceStrength } from "../../src/lib/schemas/reference";
 import type { GeminiLike } from "../ai/gateway";
@@ -16,7 +16,7 @@ export async function planProject(admin: SupabaseClient, projectId: string, gemi
     await Promise.all([
       admin.from("projects").select("id, user_id, title, memo, platform, reference_style_id, reference_strength").eq("id", projectId).single(),
       admin.from("assets").select("id, kind, status, duration, width, height, rotation, position").eq("project_id", projectId).order("position"),
-      admin.from("transcripts").select("asset_id, words, fillers").eq("project_id", projectId),
+      admin.from("transcripts").select("asset_id, words, fillers, silences").eq("project_id", projectId),
       admin.from("observations").select("asset_id, scenes").eq("project_id", projectId),
       admin.from("project_analyses").select("retakes").eq("project_id", projectId).maybeSingle(),
       admin.from("edit_plans").select("version").eq("project_id", projectId).order("version", { ascending: false }).limit(1).maybeSingle(),
@@ -38,7 +38,7 @@ export async function planProject(admin: SupabaseClient, projectId: string, gemi
     platform: project.platform === "long" ? "long" : "short",
     assets: ready,
     transcripts: Object.fromEntries(
-      (transcripts ?? []).map((t) => [t.asset_id, { words: t.words as TranscriptWord[], fillers: t.fillers as Filler[] }]),
+      (transcripts ?? []).map((t) => [t.asset_id, { words: t.words as TranscriptWord[], fillers: t.fillers as Filler[], silences: (t.silences as TimeRange[] | null) ?? [] }]),
     ),
     scenes: Object.fromEntries((observations ?? []).map((o) => [o.asset_id, o.scenes as Scene[]])),
     retakes: (analysis?.retakes as Retake[] | undefined) ?? [],

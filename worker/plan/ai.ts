@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { generateJson, MODELS, type GeminiLike } from "../ai/gateway";
 import { PLAN_SYSTEM, planUserText } from "../ai/prompts";
-import { assemblePlan, hookSegment, preparePlan, type PlanInput, type PlanOutput, type Seg } from "./rules";
+import { assemblePlan, hookSegment, preparePlan, snapHook, type PlanInput, type PlanOutput, type Seg } from "./rules";
 
 export const AiStory = z.object({
   keep: z.array(z.string()).min(1).describe("使う区間・見せ場のid（再生する順）"),
@@ -59,8 +59,10 @@ export async function buildAiPlan(gemini: GeminiLike, input: PlanInput): Promise
       const len = Math.min(best && best.asset === a.id && best.in === sc.start ? best.out - best.in : 2, sc.end - sc.start);
       if (len < 0.8) return;
       const id = `h${i + 1}`;
-      hooks.set(id, { asset: a.id, in: sc.start, out: Math.round((sc.start + len) * 100) / 100, words: [], hook: true, label: sc.description.slice(0, 20) });
-      hookLines.push(`${id} [素材${assetNo.get(a.id)} ${sc.start.toFixed(1)}秒から ${r1(len)}秒] ${sc.description}`);
+      const h = snapHook(ctx, { asset: a.id, in: sc.start, out: Math.round((sc.start + len) * 100) / 100, words: [], hook: true, label: sc.description.slice(0, 20) });
+      if (!h) return; // 話の途中で切れてしまう見せ場は、冒頭に使わない
+      hooks.set(id, h);
+      hookLines.push(`${id} [素材${assetNo.get(a.id)} ${h.in.toFixed(1)}秒から ${r1(h.out - h.in)}秒] ${sc.description}`);
     });
   }
 
@@ -81,10 +83,10 @@ export async function buildAiPlan(gemini: GeminiLike, input: PlanInput): Promise
 
   const ai = await generateJson(gemini, { model: MODELS.plan(), system: PLAN_SYSTEM, parts: [{ text }], schema: AiStory });
   const segs = pickSegments(ai.data, ids, hooks);
-  if (!segs.some((s) => s.words.length)) throw new Error("AIが話している区間を1つも選びませんでした");
+  if (!segs.some((s) => !s.hook && s.words.length)) throw new Error("AIが話している区間を1つも選びませんでした");
 
   ctx.notes.push(...ai.data.notes.map((n) => n.trim()).filter(Boolean).slice(0, 4));
-  const dropped = speech.length - segs.filter((s) => s.words.length).length;
+  const dropped = speech.length - segs.filter((s) => !s.hook && s.words.length).length;
   if (dropped > 0) ctx.notes.push(`重複や脱線など${dropped}区間を省き、約${Math.round(segs.reduce((s, x) => s + (x.out - x.in), 0))}秒にまとめました`);
   const out = assemblePlan(ctx, segs);
   return { ...out, tokens: ai.tokens, costJpy: ai.costJpy, model: ai.model };

@@ -21,7 +21,8 @@ export type PlanAsset = {
   height: number | null;
   rotation: number | null;
 };
-export type PlanTranscript = { words: TranscriptWord[]; fillers: Filler[] };
+/** silences: ffmpeg で実際の音声から測った無音の区間。あればカット位置をここに合わせる */
+export type PlanTranscript = { words: TranscriptWord[]; fillers: Filler[]; silences?: TimeRange[] };
 export type PlanInput = {
   platform: "short" | "long";
   assets: PlanAsset[]; // 並び順どおり
@@ -72,8 +73,103 @@ export function focusX(scenes: Scene[], start: number, end: number): number {
 
 const inside = (t: number, ranges: TimeRange[]) => ranges.some((x) => t >= x.start && t <= x.end);
 
-/** 1つの素材の、話している区間（言いよどみ・撮り直しの前のテイクを除く） */
+/**
+ * 実際の音声で「声が出ているかたまり」を求める（無音の区間の間）。
+ * 文字起こしの時刻はAIの推定で0.5秒以上ずれることがあり、それだけで切ると語頭・語尾が欠ける。
+ * 無音は ffmpeg が音の大きさから測るので正確。カットは必ず無音の中に置く（2026-12-21 本人の指摘「つなぎ目がおかしい」への根本対策）。
+ */
+export function speechIslands(silences: TimeRange[], duration: number): TimeRange[] {
+  const sorted = [...silences].filter((s) => s.end > s.start).sort((a, b) => a.start - b.start);
+  const out: TimeRange[] = [];
+  let cur = 0;
+  for (const s of sorted) {
+    if (s.start - cur >= 0.08) out.push({ start: r2(cur), end: r2(Math.min(s.start, duration)) });
+    cur = Math.max(cur, s.end);
+  }
+  if (duration - cur >= 0.08) out.push({ start: r2(cur), end: r2(duration) });
+  return out;
+}
+
+const overlapLen = (a: TimeRange, b: TimeRange) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+
+/** カットの位置を、両どなりの無音の真ん中より外に出さない（隣の声を拾わない）範囲で余白を付ける */
+function padIsland(islands: TimeRange[], first: number, last: number, pad: number, duration: number) {
+  const prevEnd = first > 0 ? islands[first - 1].end : 0;
+  const nextStart = last < islands.length - 1 ? islands[last + 1].start : duration;
+  const a = islands[first];
+  const b = islands[last];
+  const lo = first > 0 ? (prevEnd + a.start) / 2 : 0;
+  const hi = last < islands.length - 1 ? (b.end + nextStart) / 2 : duration;
+  return { in: r2(Math.max(lo, a.start - pad)), out: r2(Math.min(hi, b.end + pad)) };
+}
+
+/**
+ * 1つの素材の、話している区間（言いよどみ・撮り直しの前のテイクを除く）。
+ * 無音の記録があれば、声のかたまり単位で残す・消すを決め、カットは無音の中だけに置く。
+ * 言いよどみが話の途中に続けて入っている（間がない）ときは、切ると不自然になるので残す。
+ */
 export function speechSegments(asset: PlanAsset, t: PlanTranscript, drops: TimeRange[], trim: { pad: number; joinGap: number }): Seg[] {
+  if (!t.silences || !t.silences.length) return wordSegments(asset, t, drops, trim);
+  const islands = speechIslands(t.silences, asset.duration);
+  if (!islands.length) return [];
+  // 文節を、いちばん重なる声のかたまりに割り当てる（重ならなければ一番近いもの）
+  const words: TranscriptWord[][] = islands.map(() => []);
+  for (const w of t.words) {
+    if (!(w.end > w.start) || !w.text.trim()) continue;
+    let best = 0;
+    let score = -Infinity;
+    islands.forEach((isl, i) => {
+      const ov = overlapLen(isl, w);
+      const sc = ov > 0 ? ov : -Math.min(Math.abs(isl.start - w.end), Math.abs(w.start - isl.end));
+      if (sc > score) {
+        score = sc;
+        best = i;
+      }
+    });
+    words[best].push(w);
+  }
+  const keep = islands.map((isl, i) => {
+    const content = words[i].filter((w) => !isFiller(w.text));
+    if (!content.length) return false; // 言いよどみだけ・物音だけ
+    const dropped = drops.reduce((s, d) => s + overlapLen(isl, d), 0);
+    return dropped < (isl.end - isl.start) * 0.5; // 半分以上が撮り直しの前のテイクなら消す
+  });
+
+  const segs: Seg[] = [];
+  let i = 0;
+  while (i < islands.length) {
+    if (!keep[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    // 次のかたまりも残し、間が短ければ切らずにつなげたままにする
+    while (j + 1 < islands.length && keep[j + 1] && islands[j + 1].start - islands[j].end < trim.joinGap) j++;
+    const { in: a, out: b } = padIsland(islands, i, j, trim.pad, asset.duration);
+    const ws = words.slice(i, j + 1).flat().filter((w) => !isFiller(w.text));
+    segs.push({ asset: asset.id, in: a, out: b, words: ws });
+    i = j + 1;
+  }
+  return segs;
+}
+
+/** 区間を、声のかたまりの切れ目（無音）に合わせる。話の途中で切れてしまうなら null */
+export function snapToSpeech(seg: Seg, silences: TimeRange[] | undefined, duration: number, pad: number, maxLen = 4.5): Seg | null {
+  if (!silences || !silences.length) return seg;
+  const islands = speechIslands(silences, duration);
+  // 見せ場の始まりを含む（または1.5秒以内に始まる）声のかたまり
+  const k = islands.findIndex((x) => x.end > seg.in && x.start <= seg.in + 1.5);
+  if (k < 0) return seg.out - seg.in >= 0.8 ? seg : null; // 声がない場面（映像だけ）はそのまま使う
+  let last = k;
+  while (last + 1 < islands.length && islands[last + 1].start - islands[last].end < 0.35 && islands[last + 1].end - islands[k].start <= maxLen) last++;
+  if (islands[last].end - islands[k].start > maxLen) return null;
+  const { in: a, out: b } = padIsland(islands, k, last, pad, duration);
+  if (b - a < 0.8) return null;
+  return { ...seg, in: a, out: b };
+}
+
+/** 無音の記録がない素材（古いデータなど）は、文字起こしの時刻だけで区切る */
+function wordSegments(asset: PlanAsset, t: PlanTranscript, drops: TimeRange[], trim: { pad: number; joinGap: number }): Seg[] {
   const cut = [...drops, ...t.fillers];
   const kept = t.words.filter((w) => !isFiller(w.text) && !inside((w.start + w.end) / 2, cut) && w.end > w.start);
   const segs: Seg[] = [];
@@ -138,6 +234,8 @@ export type PlanContext = {
   canvas: EditPlan["canvas"];
   videos: PlanAsset[];
   segs: Seg[];
+  /** 区切りの余白（秒） */
+  pad: number;
 };
 
 export function preparePlan(input: PlanInput): PlanContext {
@@ -164,16 +262,21 @@ export function preparePlan(input: PlanInput): PlanContext {
 
   let segs: Seg[] = [];
   let fillerCount = 0;
+  let snapped = false;
   for (const a of videos) {
     const t = input.transcripts[a.id];
     if (t && t.words.length) {
-      fillerCount += t.fillers.length;
-      segs.push(...speechSegments(a, t, drops[a.id] ?? [], trim));
+      const mine = speechSegments(a, t, drops[a.id] ?? [], trim);
+      // 実際に消えた言いよどみだけを数える（話の途中にあって残したものは数えない）
+      fillerCount += t.fillers.filter((f) => !mine.some((s) => s.in <= f.start && f.end <= s.out)).length;
+      snapped ||= !!t.silences?.length;
+      segs.push(...mine);
     } else segs.push(...visualSegments(a, input.scenes[a.id] ?? []));
   }
   segs = segs.filter((s) => s.out - s.in >= 0.2);
   if (fillerCount) notes.push(`言いよどみ（えー・あの 等）を${fillerCount}か所カットしました`);
-  return { input, notes, ref, density, captionPos, vertical, canvas, videos, segs };
+  if (snapped) notes.push("カットは声の切れ目（無音）だけに置き、言葉の途中で切れないようにしました");
+  return { input, notes, ref, density, captionPos, vertical, canvas, videos, segs, pad: trim.pad };
 }
 
 /** ショートは、最も強い見せ場を冒頭に（2秒前後）置いた区間を返す */
@@ -185,7 +288,19 @@ export function hookSegment(ctx: PlanContext): Seg | null {
   if (!best) return null;
   const len = Math.min(ref?.hook.seconds ? Math.max(1.2, Math.min(ref.hook.seconds, 3)) : 2, best.s.end - best.s.start);
   if (len < 0.8) return null;
-  return { asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [], hook: true, label: best.s.description.slice(0, 20) };
+  return snapHook(ctx, { asset: best.a.id, in: r2(best.s.start), out: r2(best.s.start + len), words: [], hook: true, label: best.s.description.slice(0, 20) });
+}
+
+/** 冒頭の見せ場を、話の途中で切れない長さに合わせる（合わなければ使わない） */
+export function snapHook(ctx: PlanContext, seg: Seg): Seg | null {
+  const asset = ctx.videos.find((a) => a.id === seg.asset);
+  if (!asset) return null;
+  const t = ctx.input.transcripts[seg.asset];
+  const snapped = snapToSpeech(seg, t?.silences, asset.duration, ctx.pad);
+  if (!snapped) return null;
+  // テロップ用に、その区間の言葉を付ける
+  const words = (t?.words ?? []).filter((w) => !isFiller(w.text) && w.start >= snapped.in - 0.3 && w.end <= snapped.out + 0.3);
+  return { ...snapped, words };
 }
 
 export function buildRulePlan(input: PlanInput): PlanOutput {

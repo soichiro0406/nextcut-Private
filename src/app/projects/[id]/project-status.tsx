@@ -83,6 +83,20 @@ export function ProjectStatusView({
     };
   }, [project.id]);
 
+  // Realtime が届かないこと（通信の切れ・タブの休止）もあるので、処理中は5秒ごとにも確かめる
+  const working = ["uploaded", "transcribing", "analyzing", "planning"].includes(project.status) || assets.some((a) => a.status !== "ready" && a.status !== "failed");
+  useEffect(() => {
+    if (!working) return;
+    const timer = setInterval(async () => {
+      const res = await fetch(`/api/projects/${project.id}`, { cache: "no-store" }).catch(() => null);
+      if (!res?.ok) return;
+      const body = (await res.json()) as { project: Project; assets: Asset[] };
+      setProject((p) => ({ ...p, ...body.project }));
+      setAssets(body.assets);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [working, project.id]);
+
   const totalVideoSec = assets.filter((a) => a.kind === "video" && a.status === "ready").reduce((s, a) => s + Number(a.duration ?? 0), 0);
   const limit = MAX_TOTAL_SECONDS[project.platform];
   const allSettled = assets.every((a) => a.status === "ready" || a.status === "failed");

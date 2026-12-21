@@ -23,8 +23,11 @@ export async function processInstruction(admin: SupabaseClient, gemini: GeminiLi
     .maybeSingle();
   if (!ins) return { skipped: "待っている指示がありません" };
 
-  const finish = (fields: Record<string, unknown>) =>
-    admin.from("edit_instructions").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", ins.id);
+  // 保存に失敗したまま「処理中」に見え続けないよう、エラーは必ず確かめる
+  const finish = async (fields: Record<string, unknown>) => {
+    const { error } = await admin.from("edit_instructions").update({ ...fields, updated_at: new Date().toISOString() }).eq("id", ins.id);
+    if (error) throw new Error(`指示の結果を保存できませんでした: ${error.message}`);
+  };
   await finish({ status: "running" });
 
   try {
@@ -126,7 +129,8 @@ export async function processInstruction(admin: SupabaseClient, gemini: GeminiLi
       e instanceof AiBusyError
         ? "AIが混み合っていて、直せませんでした。1〜2分おいて、もう一度送ってください"
         : `うまく直せませんでした（${e instanceof Error ? e.message.slice(0, 80) : "不明なエラー"}）`;
-    await finish({ status: "failed", message });
+    // 結果の保存に失敗した場合も、最小限の内容で「失敗」として残す
+    await finish({ status: "failed", message }).catch(() => finish({ status: "failed", message: "うまく直せませんでした" }).catch(() => undefined));
     return { failed: e instanceof Error ? e.message : String(e) };
   }
 }
